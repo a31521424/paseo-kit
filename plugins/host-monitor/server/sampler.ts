@@ -1,7 +1,8 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import os from "node:os";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { hostStatsRpc } from "../shared/stats";
@@ -30,6 +31,13 @@ interface CpuTimes {
 interface NetworkTotals {
   rx: number;
   tx: number;
+  /** When the counters were read; rates are computed between readings, not between ticks. */
+  at: number;
+}
+
+interface NetworkSource {
+  read(): NetworkTotals | null;
+  stop(): void;
 }
 
 /**
@@ -148,7 +156,7 @@ async function readMacMemory(): Promise<MemoryUsage | null> {
   return memory ? { ...memory, pressure } : null;
 }
 
-function readNetworkTotals(): NetworkTotals | null {
+function readProcNetwork(): NetworkTotals | null {
   let raw: string;
   try {
     raw = readFileSync("/proc/net/dev", "utf8");
@@ -164,7 +172,106 @@ function readNetworkTotals(): NetworkTotals | null {
     rx += fields[0] ?? 0;
     tx += fields[8] ?? 0;
   }
-  return { rx, tx };
+  return { rx, tx, at: Date.now() };
+}
+
+interface TypeperfColumns {
+  rx: number[];
+  tx: number[];
+}
+
+/**
+ * The CSV header of TYPEPERF_ARGS: a timestamp, then one column per interface for bytes received,
+ * then the same interfaces for bytes sent. Hyper-V virtual adapters (WSL, Docker Desktop, virtual
+ * switches) mirror traffic already counted on the physical one, like veth and bridges on Linux.
+ */
+export function parseTypeperfHeader(line: string): TypeperfColumns | null {
+  const fields = parseCsvLine(line);
+  if (!fields || fields.length < 3 || (fields.length - 1) % 2 !== 0) return null;
+  const half = (fields.length - 1) / 2;
+  const columns: TypeperfColumns = { rx: [], tx: [] };
+  for (let i = 1; i <= half; i++) {
+    if (/hyper-v/i.test(fields[i]!)) continue;
+    columns.rx.push(i);
+    columns.tx.push(i + half);
+  }
+  return columns;
+}
+
+/** Bytes per second summed over the header's columns; typeperf leaves a value blank when it has none. */
+export function parseTypeperfRow(line: string, columns: TypeperfColumns): { rx: number; tx: number } | null {
+  const fields = parseCsvLine(line);
+  if (!fields || !/^\d/.test(fields[0] ?? "")) return null;
+  const sum = (indices: number[]) => indices.reduce((total, i) => total + (Number(fields[i]) || 0), 0);
+  return { rx: sum(columns.rx), tx: sum(columns.tx) };
+}
+
+function parseCsvLine(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) return null;
+  return trimmed.slice(1, -1).split('","');
+}
+
+// Counter names are not localized here, so on a Windows display language other than English
+// typeperf may reject them; the network row is then left out, as before Windows support.
+const TYPEPERF_ARGS = [
+  "\\Network Interface(*)\\Bytes Received/sec",
+  "\\Network Interface(*)\\Bytes Sent/sec",
+  "-si",
+  String(SAMPLE_INTERVAL_MS / 1000),
+];
+const TYPEPERF_RESTART_MS = 60_000;
+
+/**
+ * Windows: one long-lived typeperf (about 5 MB) prints the rate of every network interface each
+ * sample interval; the rates are summed into running totals so the tick computes speed the same
+ * way as on Linux. netstat -e is no substitute: it adds up every filter driver layered on an
+ * adapter, which counts Wi-Fi traffic several times over.
+ */
+function startWindowsNetwork(): NetworkSource {
+  let latest: NetworkTotals | null = null;
+  let child: ChildProcess | null = null;
+  let startedAt = 0;
+  let stopped = false;
+  const start = () => {
+    startedAt = Date.now();
+    const proc = spawn("typeperf", TYPEPERF_ARGS, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    child = proc;
+    let columns: TypeperfColumns | null = null;
+    createInterface({ input: proc.stdout! }).on("line", (line) => {
+      if (!columns) {
+        columns = parseTypeperfHeader(line);
+        return;
+      }
+      const rates = parseTypeperfRow(line, columns);
+      if (!rates) return;
+      const at = Date.now();
+      const seconds = latest ? (at - latest.at) / 1000 : 0;
+      latest = {
+        rx: (latest?.rx ?? 0) + rates.rx * seconds,
+        tx: (latest?.tx ?? 0) + rates.tx * seconds,
+        at,
+      };
+    });
+    proc.on("error", () => {});
+    proc.on("exit", () => {
+      if (child !== proc) return;
+      child = null;
+      latest = null;
+    });
+  };
+  start();
+  return {
+    read() {
+      if (!child && !stopped && Date.now() - startedAt >= TYPEPERF_RESTART_MS) start();
+      return latest;
+    },
+    stop() {
+      stopped = true;
+      child?.kill();
+      child = null;
+    },
+  };
 }
 
 interface Mount {
@@ -237,10 +344,11 @@ export type HostStats = RpcOutput<typeof hostStatsRpc>;
 export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   const isMac = process.platform === "darwin";
   const history: HostSample[] = [];
+  const network: NetworkSource =
+    process.platform === "win32" ? startWindowsNetwork() : { read: readProcNetwork, stop() {} };
   let previousCpu = readCpuTimes();
-  let previousNet = readNetworkTotals();
-  let previousAt = Date.now();
-  let networkTotals = previousNet;
+  let previousNet = network.read();
+  let rates = { rx: 0, tx: 0 };
   let disks: DiskUsage[] = [];
   let diskRead: Promise<void> | null = null;
   let macMemory: MemoryUsage | null = null;
@@ -262,8 +370,16 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   const tick = () => {
     const now = Date.now();
     const cpu = readCpuTimes();
-    const net = readNetworkTotals();
-    const seconds = Math.max((now - previousAt) / 1000, 0.001);
+    const net = network.read();
+    if (!net) {
+      rates = { rx: 0, tx: 0 };
+    } else if (previousNet && net.at > previousNet.at) {
+      const seconds = (net.at - previousNet.at) / 1000;
+      rates = {
+        rx: Math.max(net.rx - previousNet.rx, 0) / seconds,
+        tx: Math.max(net.tx - previousNet.tx, 0) / seconds,
+      };
+    }
     const totalDelta = cpu.total - previousCpu.total;
     const idleDelta = cpu.idle - previousCpu.idle;
     if (isMac) void refreshMacMemory();
@@ -273,16 +389,14 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
       at: now,
       cpuPercent: totalDelta > 0 ? (1 - idleDelta / totalDelta) * 100 : 0,
       memoryPercent: (memory.usedBytes / memory.totalBytes) * 100,
-      rxBytesPerSec: net && previousNet ? Math.max(net.rx - previousNet.rx, 0) / seconds : 0,
-      txBytesPerSec: net && previousNet ? Math.max(net.tx - previousNet.tx, 0) / seconds : 0,
+      rxBytesPerSec: rates.rx,
+      txBytesPerSec: rates.tx,
     };
     history.push(sample);
     if (history.length > HISTORY_LENGTH) history.shift();
 
     previousCpu = cpu;
     previousNet = net;
-    previousAt = now;
-    networkTotals = net;
   };
 
   const refreshDisks = () => {
@@ -318,9 +432,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
         cpuModel: cpus[0]?.model ?? "unknown",
         loadAverage: [one, five, fifteen],
         memory,
-        network: networkTotals
-          ? { rxTotalBytes: networkTotals.rx, txTotalBytes: networkTotals.tx }
-          : null,
+        network: previousNet ? { rxTotalBytes: previousNet.rx, txTotalBytes: previousNet.tx } : null,
         disks,
         sampleIntervalMs: SAMPLE_INTERVAL_MS,
         current: current ?? {
@@ -336,6 +448,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
     stop() {
       clearInterval(timer);
       clearInterval(diskTimer);
+      network.stop();
     },
   };
 }
