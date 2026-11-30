@@ -15,6 +15,7 @@
 | [`file-download`](plugins/file-download) | Download file | 用 Cmd+S 或 Ctrl+S 下载当前预览的文件，包括 `/tmp` 等工作区外的文件。 |
 | [`tab-recovery`](plugins/tab-recovery) | Closed agents | 列出当前工作区里被关闭（即被归档）的 agent，一键重新打开。 |
 | [`media-studio`](plugins/media-studio) | Media studio | 审看 agent 产出的图片、视频和音频：对话内卡片、带胶片条和波形时间线的流式播放器、带时间码的批注回传给 agent、大文件上传下载、支持 SSH 远程主机上的文件。 |
+| [`br-table-hotfix`](plugins/br-table-hotfix) | Table line breaks hotfix | 临时修复：agent 回复的 Markdown 表格单元格里有 `<br>` 时不再把这一行拆开（[getpaseo/paseo#8782](https://github.com/getpaseo/paseo/issues/8782)）。官方修复发布后删除。 |
 
 ### host-monitor
 
@@ -55,11 +56,17 @@
 - SSH 主机上的文件（`别名:/路径`，别名取自 `~/.ssh/config`）由该主机的 ffmpeg 处理，适合 agent 在 GPU 服务器上渲染的场景。
 - 需要 daemon 主机安装 ffmpeg，Paseo 0.15.3 及以上。播放和上传需要桌面端或浏览器。
 
+### br-table-hotfix
+
+- 临时绕过 [getpaseo/paseo#8782](https://github.com/getpaseo/paseo/issues/8782)：Paseo 在解析前把所有 `<br>` 换成换行，表格单元格里的 `<br>` 会结束这一行，单元格剩下的内容变成新的一行、落在第一列。
+- 只处理表格行里含 `<br>` 的 agent 回复。插件在这些行里改写为 U+2028（行分隔符），表格行保持完整，网页端和桌面端仍显示为换行。
+- Paseo 发版修复后删除（`paseo plugin remove br-table-hotfix`）。
+
 详细说明与限制见各插件的 `OVERVIEW.md`。
 
 ## 环境要求
 
-- Paseo **0.11.1** 及以上（daemon 和 app）；`media-studio` 需要 **0.15.3** 及以上。
+- Paseo **0.11.1** 及以上（daemon 和 app）；`media-studio` 需要 **0.15.3** 及以上；`br-table-hotfix` 需要 **0.18.1** 及以上。
 - daemon 已开启插件：**Settings → Plugins → Enable plugins**，或在 daemon 的 `config.json` 中设置 `"pluginsEnabled": true` 后执行 `paseo reload`。
 - daemon 主机上有 Node.js 和 npm（用于安装依赖）。
 

@@ -17,6 +17,7 @@ complete, self-contained Paseo plugin project.
 | [`file-download`](plugins/file-download) | Download file | Cmd+S or Ctrl+S downloads the file you are previewing, including files outside the workspace such as `/tmp`. |
 | [`tab-recovery`](plugins/tab-recovery) | Closed agents | Lists the agents whose tab was closed (which archives them) in the current workspace and reopens one with a press. |
 | [`media-studio`](plugins/media-studio) | Media studio | Review the images, video and audio agents make: chat cards, a streaming player with a filmstrip and waveform timeline, timecoded notes to the agent, large uploads and downloads, files on SSH hosts. |
+| [`br-table-hotfix`](plugins/br-table-hotfix) | Table line breaks hotfix | Temporary: keeps `<br>` inside Markdown table cells of agent replies from splitting the row ([getpaseo/paseo#8782](https://github.com/getpaseo/paseo/issues/8782)). Remove once Paseo ships the fix. |
 
 ### host-monitor
 
@@ -85,11 +86,20 @@ complete, self-contained Paseo plugin project.
 - Needs ffmpeg on the daemon host and Paseo 0.15.3 or later. Playback and uploads need the desktop
   app or a browser.
 
+### br-table-hotfix
+
+- Temporary workaround for [getpaseo/paseo#8782](https://github.com/getpaseo/paseo/issues/8782): Paseo turns every
+  `<br>` into a newline before parsing, so a `<br>` inside a table cell ends the row and the rest of the cell
+  shows up as a new row in the first column.
+- Only agent replies that have `<br>` inside a table row are touched. In those rows the plugin writes U+2028
+  (line separator) instead, which keeps the row whole and still breaks the line on web and desktop.
+- Remove it (`paseo plugin remove br-table-hotfix`) once a Paseo release fixes the issue.
+
 See each plugin's `OVERVIEW.md` for details and limits.
 
 ## Requirements
 
-- Paseo **0.11.1** or later (daemon and app); **0.15.3** or later for `media-studio`.
+- Paseo **0.11.1** or later (daemon and app); **0.15.3** or later for `media-studio`; **0.18.1** or later for `br-table-hotfix`.
 - Plugins enabled on the daemon: **Settings → Plugins → Enable plugins**, or `"pluginsEnabled": true`
   in the daemon's `config.json` followed by `paseo reload`.
 - Node.js with npm on the daemon host (for installing dependencies).
