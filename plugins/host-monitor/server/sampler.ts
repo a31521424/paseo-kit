@@ -182,15 +182,14 @@ function unescapeMountField(field: string): string {
  * Linux: filesystems backed by a block device, one entry per device. Pseudo and memory-backed
  * filesystems are not disks, and network mounts are skipped because statfs on a dead server can
  * hang. A device mounted more than once (bind mounts, btrfs subvolumes) is counted once, under
- * its shortest mount point. Elsewhere, or when nothing qualifies (a container on overlayfs), the
- * root filesystem alone.
+ * its shortest mount point. Empty when /proc/mounts is missing.
  */
-function readLocalMounts(): Mount[] {
+function readProcMounts(): Mount[] {
   let raw = "";
   try {
     raw = readFileSync("/proc/mounts", "utf8");
   } catch {
-    // Not Linux: fall back to the root filesystem below.
+    return [];
   }
   const byDevice = new Map<string, Mount>();
   for (const line of raw.split("\n")) {
@@ -200,17 +199,56 @@ function readLocalMounts(): Mount[] {
     const seen = byDevice.get(device);
     if (!seen || mount.length < seen.mount.length) byDevice.set(device, { device, mount, fsType });
   }
-  if (byDevice.size === 0) {
-    // On macOS the root is always APFS (the Node versions Paseo runs on need macOS 11 or later), and
-    // statfs reports the whole container: every volume in it, not just the system or data volume.
-    return [{ device: "", mount: "/", fsType: process.platform === "darwin" ? "apfs" : "" }];
-  }
   return [...byDevice.values()].sort((a, b) => a.mount.localeCompare(b.mount));
+}
+
+/** Lines of "<drive letter>:<tab><file system>", as printed by WINDOWS_DRIVES_SCRIPT. */
+export function parseWindowsDrives(output: string): Mount[] {
+  const mounts: Mount[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    const [device = "", fsType = ""] = line.trim().split("\t");
+    if (/^[A-Z]:$/i.test(device)) mounts.push({ device, mount: `${device}\\`, fsType });
+  }
+  return mounts.sort((a, b) => a.mount.localeCompare(b.mount));
+}
+
+/**
+ * Windows: drive letters that sit on a disk partition. Mapped network drives have none, and
+ * neither do virtual drives such as Google Drive's, which report the size of the disk their cache
+ * lives on and would count that disk twice.
+ */
+const WINDOWS_DRIVES_SCRIPT = [
+  "$parts = @(Get-CimInstance Win32_LogicalDiskToPartition | ForEach-Object { $_.Dependent.DeviceID })",
+  "Get-CimInstance Win32_LogicalDisk | Where-Object { $parts -contains $_.DeviceID } | ForEach-Object { $_.DeviceID + [char]9 + $_.FileSystem }",
+].join("; ");
+// A cold CIM query can take a few seconds; disks are read only every thirty.
+const WINDOWS_COMMAND_TIMEOUT_MS = 10_000;
+
+async function readWindowsDrives(): Promise<Mount[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_DRIVES_SCRIPT],
+      { timeout: WINDOWS_COMMAND_TIMEOUT_MS, windowsHide: true },
+    );
+    return parseWindowsDrives(stdout);
+  } catch {
+    return [];
+  }
+}
+
+/** The local disks of this system; the root filesystem alone when none are found (a container on overlayfs, macOS). */
+async function readLocalMounts(): Promise<Mount[]> {
+  const mounts = process.platform === "win32" ? await readWindowsDrives() : readProcMounts();
+  if (mounts.length > 0) return mounts;
+  // On macOS the root is always APFS (the Node versions Paseo runs on need macOS 11 or later), and
+  // statfs reports the whole container: every volume in it, not just the system or data volume.
+  return [{ device: "", mount: "/", fsType: process.platform === "darwin" ? "apfs" : "" }];
 }
 
 async function readDisks(): Promise<DiskUsage[]> {
   const disks = await Promise.all(
-    readLocalMounts().map(async ({ device, mount, fsType }): Promise<DiskUsage | null> => {
+    (await readLocalMounts()).map(async ({ device, mount, fsType }): Promise<DiskUsage | null> => {
       try {
         const fs = await statfs(mount);
         if (fs.blocks === 0) return null;
