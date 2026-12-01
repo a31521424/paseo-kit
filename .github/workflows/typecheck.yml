@@ -25,7 +25,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - name: Unit tests
-        if: matrix.plugin == 'ccusage-stats' || matrix.plugin == 'br-table-hotfix'
+        if: matrix.plugin == 'ccusage-stats' || matrix.plugin == 'host-monitor' || matrix.plugin == 'br-table-hotfix'
         run: npm test
       - name: Mobile audit (client/)
         run: |
