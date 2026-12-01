@@ -1,0 +1,8 @@
+{
+  "id": "br-table-hotfix",
+  "name": "Table line breaks hotfix",
+  "description": "Keeps <br> line breaks inside Markdown table cells instead of breaking the row. Temporary fix for getpaseo/paseo#8782",
+  "requirements": {
+    "paseo": ">=0.18.1"
+  }
+}

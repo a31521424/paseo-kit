@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [host-monitor, ccusage-stats, file-download, tab-recovery, media-studio]
+        plugin: [host-monitor, ccusage-stats, file-download, tab-recovery, media-studio, br-table-hotfix]
     defaults:
       run:
         working-directory: plugins/${{ matrix.plugin }}
@@ -25,7 +25,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - name: Unit tests
-        if: matrix.plugin == 'ccusage-stats' || matrix.plugin == 'host-monitor'
+        if: matrix.plugin == 'ccusage-stats' || matrix.plugin == 'host-monitor' || matrix.plugin == 'br-table-hotfix'
         run: npm test
       - name: Mobile audit (client/)
         run: |
