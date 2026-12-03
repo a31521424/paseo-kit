@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { statfs } from "node:fs/promises";
+import { stat, statfs } from "node:fs/promises";
 import os from "node:os";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
@@ -178,10 +178,11 @@ function readNetworkTotals(): NetworkTotals | null {
   return { rx, tx };
 }
 
-interface Mount {
+interface DeviceMounts {
   device: string;
-  mount: string;
   fsType: string;
+  /** In /proc/mounts order. */
+  mounts: string[];
 }
 
 /** /proc/mounts writes spaces and other awkward characters as octal escapes, e.g. "\040". */
@@ -190,57 +191,86 @@ function unescapeMountField(field: string): string {
 }
 
 /**
- * Linux: filesystems backed by a block device, one entry per device. Pseudo and memory-backed
- * filesystems are not disks, and network mounts are skipped because statfs on a dead server can
- * hang. A device mounted more than once (bind mounts, btrfs subvolumes) is counted once, under
- * its shortest mount point. Elsewhere, or when nothing qualifies (a container on overlayfs), the
- * root filesystem alone.
+ * Linux: filesystems backed by a block device in /proc/mounts, grouped by device. Pseudo and
+ * memory-backed filesystems are not disks, and network mounts are skipped because statfs on a dead
+ * server can hang. A device mounted more than once (bind mounts, btrfs subvolumes) is one disk.
  */
-function readLocalMounts(): Mount[] {
+export function parseLocalMounts(raw: string): DeviceMounts[] {
+  const byDevice = new Map<string, DeviceMounts>();
+  for (const line of raw.split("\n")) {
+    const [device, mount, fsType] = line.split(" ").map(unescapeMountField);
+    if (!device || !mount || !fsType || IGNORED_DISK_FS.has(fsType)) continue;
+    if (!device.startsWith("/dev/") && fsType !== "zfs") continue;
+    const seen = byDevice.get(device);
+    if (!seen) byDevice.set(device, { device, fsType, mounts: [mount] });
+    else if (!seen.mounts.includes(mount)) seen.mounts.push(mount);
+  }
+  return [...byDevice.values()];
+}
+
+/** Shortest first, so the top of the device's tree leads its label. */
+export function orderMounts(mounts: readonly string[]): string[] {
+  return [...mounts].sort((a, b) => a.length - b.length || a.localeCompare(b));
+}
+
+/** Local disks; elsewhere, or when nothing qualifies (a container on overlayfs), the root filesystem alone. */
+function readLocalMounts(): DeviceMounts[] {
   let raw = "";
   try {
     raw = readFileSync("/proc/mounts", "utf8");
   } catch {
     // Not Linux: fall back to the root filesystem below.
   }
-  const byDevice = new Map<string, Mount>();
-  for (const line of raw.split("\n")) {
-    const [device, mount, fsType] = line.split(" ").map(unescapeMountField);
-    if (!device || !mount || !fsType || IGNORED_DISK_FS.has(fsType)) continue;
-    if (!device.startsWith("/dev/") && fsType !== "zfs") continue;
-    const seen = byDevice.get(device);
-    if (!seen || mount.length < seen.mount.length) byDevice.set(device, { device, mount, fsType });
-  }
-  if (byDevice.size === 0) {
+  const devices = parseLocalMounts(raw);
+  if (devices.length === 0) {
     // On macOS the root is always APFS (the Node versions Paseo runs on need macOS 11 or later), and
     // statfs reports the whole container: every volume in it, not just the system or data volume.
-    return [{ device: "", mount: "/", fsType: process.platform === "darwin" ? "apfs" : "" }];
+    return [{ device: "", fsType: process.platform === "darwin" ? "apfs" : "", mounts: ["/"] }];
   }
-  return [...byDevice.values()].sort((a, b) => a.mount.localeCompare(b.mount));
+  return devices;
+}
+
+async function isDirectory(file: string): Promise<boolean> {
+  return stat(file).then(
+    (stats) => stats.isDirectory(),
+    () => false,
+  );
+}
+
+/**
+ * The device is labeled with the directories it is mounted on. Containers also bind-mount single
+ * files from the host's disk (/etc/hosts, /etc/resolv.conf); those name the disk only when no
+ * directory does.
+ */
+async function readDisk({ device, fsType, mounts: allMounts }: DeviceMounts): Promise<DiskUsage | null> {
+  const directories = await Promise.all(allMounts.map(isDirectory));
+  const mounts = orderMounts(allMounts.filter((_, index) => directories[index]));
+  if (mounts.length === 0) mounts.push(...orderMounts(allMounts));
+  const mount = mounts[0]!;
+  try {
+    const fs = await statfs(mount);
+    if (fs.blocks === 0) return null;
+    // Like df: used is everything not free, so blocks reserved for root count as neither.
+    const totalBytes = fs.blocks * fs.bsize;
+    return {
+      mount,
+      mounts,
+      device,
+      fsType,
+      totalBytes,
+      usedBytes: totalBytes - fs.bfree * fs.bsize,
+      availableBytes: fs.bavail * fs.bsize,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function readDisks(): Promise<DiskUsage[]> {
-  const disks = await Promise.all(
-    readLocalMounts().map(async ({ device, mount, fsType }): Promise<DiskUsage | null> => {
-      try {
-        const fs = await statfs(mount);
-        if (fs.blocks === 0) return null;
-        // Like df: used is everything not free, so blocks reserved for root count as neither.
-        const totalBytes = fs.blocks * fs.bsize;
-        return {
-          mount,
-          device,
-          fsType,
-          totalBytes,
-          usedBytes: totalBytes - fs.bfree * fs.bsize,
-          availableBytes: fs.bavail * fs.bsize,
-        };
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return disks.filter((disk): disk is DiskUsage => disk !== null);
+  const disks = await Promise.all(readLocalMounts().map(readDisk));
+  return disks
+    .filter((disk): disk is DiskUsage => disk !== null)
+    .sort((a, b) => a.mount.localeCompare(b.mount));
 }
 
 export type HostStats = RpcOutput<typeof hostStatsRpc>;
