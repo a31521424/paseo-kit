@@ -5,6 +5,7 @@ import os from "node:os";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { hostStatsRpc } from "../shared/stats";
+import { isHiddenDisk, normalizeMountList } from "../shared/mounts";
 import type { CgroupStatus, DiskUsage, HostSample, MemoryPressure, MemoryUsage } from "../shared/stats";
 import {
   NO_LIMITS,
@@ -185,6 +186,11 @@ interface DeviceMounts {
   mounts: string[];
 }
 
+interface DiskReading extends DiskUsage {
+  /** Every mount point of the device, files included; a hidden path among them hides the disk. */
+  allMounts: string[];
+}
+
 /** /proc/mounts writes spaces and other awkward characters as octal escapes, e.g. "\040". */
 function unescapeMountField(field: string): string {
   return field.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
@@ -242,7 +248,7 @@ async function isDirectory(file: string): Promise<boolean> {
  * files from the host's disk (/etc/hosts, /etc/resolv.conf); those name the disk only when no
  * directory does.
  */
-async function readDisk({ device, fsType, mounts: allMounts }: DeviceMounts): Promise<DiskUsage | null> {
+async function readDisk({ device, fsType, mounts: allMounts }: DeviceMounts): Promise<DiskReading | null> {
   const directories = await Promise.all(allMounts.map(isDirectory));
   const mounts = orderMounts(allMounts.filter((_, index) => directories[index]));
   if (mounts.length === 0) mounts.push(...orderMounts(allMounts));
@@ -255,6 +261,7 @@ async function readDisk({ device, fsType, mounts: allMounts }: DeviceMounts): Pr
     return {
       mount,
       mounts,
+      allMounts,
       device,
       fsType,
       totalBytes,
@@ -266,10 +273,10 @@ async function readDisk({ device, fsType, mounts: allMounts }: DeviceMounts): Pr
   }
 }
 
-async function readDisks(): Promise<DiskUsage[]> {
+async function readDisks(): Promise<DiskReading[]> {
   const disks = await Promise.all(readLocalMounts().map(readDisk));
   return disks
-    .filter((disk): disk is DiskUsage => disk !== null)
+    .filter((disk): disk is DiskReading => disk !== null)
     .sort((a, b) => a.mount.localeCompare(b.mount));
 }
 
@@ -292,7 +299,12 @@ function readContainerMemory(limit: CgroupLimits["memory"]): MemoryUsage | null 
   return { totalBytes: limit.limitBytes, usedBytes, cachedBytes: null, pressure: null };
 }
 
-export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
+export function startSampler(): {
+  read(): Promise<HostStats>;
+  /** Leave out disks mounted at one of these paths. */
+  hideMounts(paths: readonly string[]): void;
+  stop(): void;
+} {
   const isMac = process.platform === "darwin";
   const history: HostSample[] = [];
   // Linux on cgroup v2 only. Limits are read on every tick, so a limit changed on a running
@@ -306,8 +318,9 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   let previousNet = readNetworkTotals();
   let previousAt = Date.now();
   let networkTotals = previousNet;
-  let disks: DiskUsage[] = [];
+  let disks: DiskReading[] = [];
   let diskRead: Promise<void> | null = null;
+  let hiddenMounts: string[] = [];
   let macMemory: MemoryUsage | null = null;
   let macMemoryRead: Promise<void> | null = null;
   let memory = readMemory();
@@ -416,7 +429,9 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
         network: networkTotals
           ? { rxTotalBytes: networkTotals.rx, txTotalBytes: networkTotals.tx }
           : null,
-        disks,
+        disks: disks
+          .filter((disk) => !isHiddenDisk(disk.allMounts, hiddenMounts))
+          .map(({ allMounts: _allMounts, ...disk }) => disk),
         sampleIntervalMs: SAMPLE_INTERVAL_MS,
         current: current ?? {
           at: Date.now(),
@@ -427,6 +442,9 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
         },
         history: [...history],
       };
+    },
+    hideMounts(paths) {
+      hiddenMounts = normalizeMountList(paths);
     },
     stop() {
       clearInterval(timer);
