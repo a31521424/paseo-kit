@@ -29,16 +29,35 @@ const memorySchema = z.object({
   pressure: z.enum(["normal", "warning", "critical"]).nullable(),
 });
 
+const cgroupSchema = z.object({
+  /** cpuCount is the container's CPU limit and the CPU percentage is usage against it. */
+  cpuLimited: z.boolean(),
+  /** The memory total is the container's memory limit and used is what the container uses. */
+  memoryLimited: z.boolean(),
+  /**
+   * With a CPU limit: the share of time some task waited for CPU, as PSI averages over 10 s, 60 s and
+   * 300 s in percent. It stands in for the host's load average. Null when the kernel lacks PSI.
+   */
+  cpuPressure: z.tuple([z.number(), z.number(), z.number()]).nullable(),
+});
+
 export const hostStatsRpc = defineRpc({
   name: "host.stats",
   input: z.object({}),
   output: z.object({
     hostname: z.string(),
     platform: z.string(),
+    /** In a container with a CPU or memory limit, how long the container has run. */
     uptimeSeconds: z.number(),
     cpuCount: z.number(),
     cpuModel: z.string(),
+    /** The host's load average, even in a container. */
     loadAverage: z.tuple([z.number(), z.number(), z.number()]),
+    /**
+     * Linux in a container (cgroup v2) with a CPU or memory limit: which figures describe the
+     * container instead of the host. Null without a limit; absent from older daemons.
+     */
+    cgroup: cgroupSchema.nullable().optional(),
     memory: memorySchema,
     network: z
       .object({ rxTotalBytes: z.number(), txTotalBytes: z.number() })
@@ -53,4 +72,5 @@ export const hostStatsRpc = defineRpc({
 export type HostSample = z.infer<typeof sampleSchema>;
 export type DiskUsage = z.infer<typeof diskSchema>;
 export type MemoryUsage = z.infer<typeof memorySchema>;
+export type CgroupStatus = z.infer<typeof cgroupSchema>;
 export type MemoryPressure = NonNullable<MemoryUsage["pressure"]>;

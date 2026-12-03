@@ -10,7 +10,15 @@ import {
   type PressableStateCallbackType,
 } from "react-native";
 import type { hostStatsRpc } from "../shared/stats";
-import { formatBytes, formatCompactRate, formatPercent, formatRate, formatUptime } from "./format";
+import {
+  formatBytes,
+  formatCompactRate,
+  formatCores,
+  formatPercent,
+  formatPressure,
+  formatRate,
+  formatUptime,
+} from "./format";
 import {
   Meter,
   Sparkline,
@@ -326,9 +334,13 @@ function Caption({ theme, text }: { theme: PluginTheme; text: string }) {
   );
 }
 
-/** macOS: what the RAM figure leaves out, and the pressure that colors it. */
-function memoryDetail(memory: HostStats["memory"]): string | undefined {
+// Under the CPU and RAM rows when they show a container's limit rather than the host.
+const CONTAINER_LIMIT = "Container limit";
+
+/** macOS: what the RAM figure leaves out, and the pressure that colors it. In a container, its limit. */
+function memoryDetail(memory: HostStats["memory"], containerLimit: boolean): string | undefined {
   const parts: string[] = [];
+  if (containerLimit) parts.push(CONTAINER_LIMIT);
   if (memory.cachedBytes !== null) parts.push(`Cached files ${formatBytes(memory.cachedBytes)}`);
   if (memory.pressure !== null) parts.push(`pressure ${memory.pressure}`);
   return parts.length > 0 ? parts.join(" · ") : undefined;
@@ -406,23 +418,31 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
   }
 
   const { current, history, memory, network, disks } = data;
+  const cgroup = data.cgroup ?? null;
 
   return (
     <View style={rootStyle}>
       <View style={{ gap: 2 }}>
         <Text style={{ color: theme.colors.foreground, fontSize: FONT_SIZE + 1 }}>{data.hostname}</Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 1 }}>
-          up {formatUptime(data.uptimeSeconds)} · load{" "}
-          {data.loadAverage.map((n) => n.toFixed(2)).join(" ")}
+          up {formatUptime(data.uptimeSeconds)}
+          {/* The host's load average counts every tenant of the machine; CPU pressure counts the
+              time this container's tasks waited for CPU. */}
+          {cgroup?.cpuLimited
+            ? cgroup.cpuPressure
+              ? ` · CPU pressure ${formatPressure(cgroup.cpuPressure)}`
+              : null
+            : ` · load ${data.loadAverage.map((n) => n.toFixed(2)).join(" ")}`}
         </Text>
       </View>
       <PreviewRow
         theme={theme}
         icon="Cpu"
-        label={`CPU · ${data.cpuCount} cores`}
+        label={`CPU · ${formatCores(data.cpuCount)}`}
         value={formatPercent(current.cpuPercent)}
         color={loadColor(theme, current.cpuPercent)}
         values={history.map((s) => s.cpuPercent)}
+        detail={cgroup?.cpuLimited ? CONTAINER_LIMIT : undefined}
       />
       <PreviewRow
         theme={theme}
@@ -431,7 +451,7 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
         value={formatPercent(memoryPercent(memory))}
         color={severityColor(theme, memorySeverity(memory))}
         values={history.map((s) => s.memoryPercent)}
-        detail={memoryDetail(memory)}
+        detail={memoryDetail(memory, cgroup?.memoryLimited ?? false)}
       />
       {network ? (
         <>
