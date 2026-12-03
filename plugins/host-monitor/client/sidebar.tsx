@@ -14,6 +14,7 @@ import {
   formatBytes,
   formatCompactRate,
   formatCores,
+  formatLoad,
   formatMounts,
   formatPercent,
   formatPressure,
@@ -403,6 +404,52 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
   );
 }
 
+/**
+ * With a container limit, the machine it runs on: a container can slow down well under its own
+ * limit when the machine itself is saturated.
+ */
+function HostSection({
+  theme,
+  host,
+  history,
+}: {
+  theme: PluginTheme;
+  host: NonNullable<HostStats["host"]>;
+  history: HostStats["history"];
+}) {
+  const ram = memoryPercent(host.memory);
+  return (
+    <View style={{ gap: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+      <View style={{ gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
+          <Icon name="Server" size={ICON_SIZE} color={theme.colors.foregroundMuted} />
+          <Text style={{ color: theme.colors.foreground, fontSize: FONT_SIZE }}>Host</Text>
+        </View>
+        <Caption
+          theme={theme}
+          text={`up ${formatUptime(host.uptimeSeconds)} · load ${formatLoad(host.loadAverage)}`}
+        />
+      </View>
+      <PreviewRow
+        theme={theme}
+        icon="Cpu"
+        label={`CPU · ${formatCores(host.cpuCount)}`}
+        value={formatPercent(host.cpuPercent)}
+        color={loadColor(theme, host.cpuPercent)}
+        values={history.map((s) => s.hostCpuPercent ?? 0)}
+      />
+      <PreviewRow
+        theme={theme}
+        icon="MemoryStick"
+        label={`RAM · ${formatBytes(host.memory.usedBytes)} / ${formatBytes(host.memory.totalBytes)}`}
+        value={formatPercent(ram)}
+        color={loadColor(theme, ram)}
+        values={history.map((s) => s.hostMemoryPercent ?? 0)}
+      />
+    </View>
+  );
+}
+
 function HostPopover({ theme, layout }: PluginPopoverProps) {
   const { data } = useHostStats();
   const rootStyle = {
@@ -434,7 +481,7 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
             ? cgroup.cpuPressure
               ? ` · CPU pressure ${formatPressure(cgroup.cpuPressure)}`
               : null
-            : ` · load ${data.loadAverage.map((n) => n.toFixed(2)).join(" ")}`}
+            : ` · load ${formatLoad(data.loadAverage)}`}
         </Text>
       </View>
       <PreviewRow
@@ -476,6 +523,7 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
         </>
       ) : null}
       {disks.length > 0 ? <DiskSection theme={theme} disks={disks} /> : null}
+      {data.host ? <HostSection theme={theme} host={data.host} history={history} /> : null}
     </View>
   );
 }

@@ -67,3 +67,8 @@ export function formatMounts(mounts: readonly string[]): string {
 export function formatPressure(averages: readonly number[]): string {
   return averages.map((value) => `${value.toFixed(1)}%`).join(" ");
 }
+
+/** The three load averages: "0.52 0.48 0.50". */
+export function formatLoad(load: readonly number[]): string {
+  return load.map((value) => value.toFixed(2)).join(" ");
+}

@@ -34,7 +34,7 @@ const MAC_COMMAND_TIMEOUT_MS = 1500;
 // kern.memorystatus_vm_pressure_level, as defined by the kernel's kVMPressure* constants.
 const MAC_PRESSURE_LEVELS: Record<string, MemoryPressure> = { "1": "normal", "2": "warning", "4": "critical" };
 
-interface CpuTimes {
+export interface CpuTimes {
   idle: number;
   total: number;
 }
@@ -62,6 +62,13 @@ function readProcCpuTimes(): CpuTimes | null {
   } catch {
     return null;
   }
+}
+
+/** The busy share of CPU time between two readings, 0-100. */
+export function cpuTimesPercent(previous: CpuTimes, current: CpuTimes): number {
+  const totalDelta = current.total - previous.total;
+  const idleDelta = current.idle - previous.idle;
+  return totalDelta > 0 ? Math.min(Math.max((1 - idleDelta / totalDelta) * 100, 0), 100) : 0;
 }
 
 function readCpuTimes(): CpuTimes {
@@ -324,6 +331,8 @@ export function startSampler(): {
   let macMemory: MemoryUsage | null = null;
   let macMemoryRead: Promise<void> | null = null;
   let memory = readMemory();
+  // With a limit, the host's own memory, shown next to the container's.
+  let hostMemory: MemoryUsage | null = null;
   // The limits behind the latest sample: the CPU limit when usage was measured against it, and
   // whether the memory figure is the container's.
   let cpuLimit: CgroupLimits["cpu"] = null;
@@ -348,11 +357,11 @@ export function startSampler(): {
     const cgroupCpu = readCgroupCpu(limits.cpu);
     const net = readNetworkTotals();
     const seconds = Math.max((now - previousAt) / 1000, 0.001);
-    const totalDelta = cpu.total - previousCpu.total;
-    const idleDelta = cpu.idle - previousCpu.idle;
+    const hostCpuPercent = cpuTimesPercent(previousCpu, cpu);
     if (isMac) void refreshMacMemory();
     const containerMemory = readContainerMemory(limits.memory);
-    memory = macMemory ?? containerMemory ?? readMemory();
+    const machineMemory = macMemory ?? readMemory();
+    memory = containerMemory ?? machineMemory;
     memoryLimited = containerMemory !== null;
 
     // With a CPU limit, the container's own CPU time against the cores it may use; the host's
@@ -362,9 +371,9 @@ export function startSampler(): {
     const cpuPercent =
       measuredInCgroup && limits.cpu
         ? cgroupCpuPercent(cgroupCpu.usageMicros - previousCgroupCpu!.usageMicros, now - previousAt, limits.cpu.cores)
-        : totalDelta > 0
-          ? (1 - idleDelta / totalDelta) * 100
-          : 0;
+        : hostCpuPercent;
+    const limited = cpuLimit !== null || memoryLimited;
+    hostMemory = limited ? machineMemory : null;
 
     const sample: HostSample = {
       at: now,
@@ -372,6 +381,9 @@ export function startSampler(): {
       memoryPercent: (memory.usedBytes / memory.totalBytes) * 100,
       rxBytesPerSec: net && previousNet ? Math.max(net.rx - previousNet.rx, 0) / seconds : 0,
       txBytesPerSec: net && previousNet ? Math.max(net.tx - previousNet.tx, 0) / seconds : 0,
+      ...(hostMemory
+        ? { hostCpuPercent, hostMemoryPercent: (hostMemory.usedBytes / hostMemory.totalBytes) * 100 }
+        : {}),
     };
     history.push(sample);
     if (history.length > HISTORY_LENGTH) history.shift();
@@ -425,6 +437,16 @@ export function startSampler(): {
         cpuModel: cpus[0]?.model ?? "unknown",
         loadAverage: [one, five, fifteen],
         cgroup: cgroupStatus,
+        host:
+          cgroupStatus && hostMemory
+            ? {
+                cpuPercent: current?.hostCpuPercent ?? 0,
+                cpuCount: cpus.length,
+                memory: { totalBytes: hostMemory.totalBytes, usedBytes: hostMemory.usedBytes },
+                loadAverage: [one, five, fifteen],
+                uptimeSeconds: os.uptime(),
+              }
+            : null,
         memory,
         network: networkTotals
           ? { rxTotalBytes: networkTotals.rx, txTotalBytes: networkTotals.tx }

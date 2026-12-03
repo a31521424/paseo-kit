@@ -7,6 +7,9 @@ const sampleSchema = z.object({
   memoryPercent: z.number(),
   rxBytesPerSec: z.number(),
   txBytesPerSec: z.number(),
+  /** With a cgroup limit: the whole machine's CPU and RAM, for the popover's host section. */
+  hostCpuPercent: z.number().optional(),
+  hostMemoryPercent: z.number().optional(),
 });
 
 const diskSchema = z.object({
@@ -47,6 +50,17 @@ const cgroupSchema = z.object({
   cpuPressure: z.tuple([z.number(), z.number(), z.number()]).nullable(),
 });
 
+/** The whole machine, next to a container's limited figures. */
+const hostSchema = z.object({
+  /** From /proc/stat, every tenant of the machine included. */
+  cpuPercent: z.number(),
+  cpuCount: z.number(),
+  /** Used is total minus MemAvailable, as without a limit. */
+  memory: z.object({ totalBytes: z.number(), usedBytes: z.number() }),
+  loadAverage: z.tuple([z.number(), z.number(), z.number()]),
+  uptimeSeconds: z.number(),
+});
+
 export const hostStatsRpc = defineRpc({
   name: "host.stats",
   input: z.object({}),
@@ -64,6 +78,8 @@ export const hostStatsRpc = defineRpc({
      * container instead of the host. Null without a limit; absent from older daemons.
      */
     cgroup: cgroupSchema.nullable().optional(),
+    /** With a cgroup limit: the machine the container runs on. Null without a limit; absent from older daemons. */
+    host: hostSchema.nullable().optional(),
     memory: memorySchema,
     network: z
       .object({ rxTotalBytes: z.number(), txTotalBytes: z.number() })
@@ -79,4 +95,5 @@ export type HostSample = z.infer<typeof sampleSchema>;
 export type DiskUsage = z.infer<typeof diskSchema>;
 export type MemoryUsage = z.infer<typeof memorySchema>;
 export type CgroupStatus = z.infer<typeof cgroupSchema>;
+export type HostMachine = z.infer<typeof hostSchema>;
 export type MemoryPressure = NonNullable<MemoryUsage["pressure"]>;
