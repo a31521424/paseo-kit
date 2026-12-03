@@ -11,11 +11,12 @@ import {
 } from "../shared/stats";
 
 const REFRESH_MS = 2000;
+export const HOST_STATS_QUERY_KEY = ["host-stats"];
 
 export function useHostStats() {
   const getStats = useRpc(hostStatsRpc);
   return useQuery({
-    queryKey: ["host-stats"],
+    queryKey: HOST_STATS_QUERY_KEY,
     queryFn: () => getStats({}),
     refetchInterval: REFRESH_MS,
   });
@@ -59,10 +60,12 @@ export function diskPercent(disk: Pick<DiskUsage, "usedBytes" | "availableBytes"
   return usable > 0 ? (disk.usedBytes / usable) * 100 : 0;
 }
 
-/** All disks added together, as one figure for the sidebar. */
+/** All mounted disks added together, as one figure for the sidebar. */
 export function sumDisks(disks: readonly DiskUsage[]) {
   const sum = { totalBytes: 0, usedBytes: 0, availableBytes: 0 };
   for (const disk of disks) {
+    // A listed device with nothing mounted has a size but no usage.
+    if (disk.mounted === false) continue;
     sum.totalBytes += disk.totalBytes;
     sum.usedBytes += disk.usedBytes;
     sum.availableBytes += disk.availableBytes;

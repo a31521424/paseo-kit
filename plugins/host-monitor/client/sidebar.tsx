@@ -10,7 +10,17 @@ import {
   type PressableStateCallbackType,
 } from "react-native";
 import type { hostStatsRpc } from "../shared/stats";
-import { formatBytes, formatCompactRate, formatPercent, formatRate, formatUptime } from "./format";
+import {
+  formatBytes,
+  formatCompactRate,
+  formatCores,
+  formatDiskLabel,
+  formatLoad,
+  formatPercent,
+  formatPressure,
+  formatRate,
+  formatUptime,
+} from "./format";
 import {
   Meter,
   Sparkline,
@@ -80,7 +90,7 @@ function metricsOf(stats: HostStats): Metric[] {
       severity: memorySeverity(memory),
     },
   ];
-  if (disks.length > 0) {
+  if (disks.some((disk) => disk.mounted !== false)) {
     const { percent } = sumDisks(disks);
     metrics.push({
       key: "disk",
@@ -221,7 +231,7 @@ function describe(stats: HostStats): string {
     `memory ${formatPercent(memoryPercent(memory))}`,
   ];
   if (memory.pressure) parts.push(`memory pressure ${memory.pressure}`);
-  if (disks.length > 0) parts.push(`disk ${formatPercent(sumDisks(disks).percent)}`);
+  if (disks.some((disk) => disk.mounted !== false)) parts.push(`disk ${formatPercent(sumDisks(disks).percent)}`);
   if (network) {
     parts.push(
       `download ${formatRate(current.rxBytesPerSec)}`,
@@ -326,16 +336,29 @@ function Caption({ theme, text }: { theme: PluginTheme; text: string }) {
   );
 }
 
-/** macOS: what the RAM figure leaves out, and the pressure that colors it. */
-function memoryDetail(memory: HostStats["memory"]): string | undefined {
+// Under the CPU and RAM rows when they show a container's limit rather than the host.
+const CONTAINER_LIMIT = "Container limit";
+
+/** macOS: what the RAM figure leaves out, and the pressure that colors it. In a container, its limit. */
+function memoryDetail(memory: HostStats["memory"], containerLimit: boolean): string | undefined {
   const parts: string[] = [];
+  if (containerLimit) parts.push(CONTAINER_LIMIT);
   if (memory.cachedBytes !== null) parts.push(`Cached files ${formatBytes(memory.cachedBytes)}`);
   if (memory.pressure !== null) parts.push(`pressure ${memory.pressure}`);
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
+/** A listed device's own size: all of it when nothing is mounted, else the part outside the filesystem. */
+function capacityDetail(disk: HostStats["disks"][number]): string | undefined {
+  if (disk.capacityBytes === undefined) return undefined;
+  if (disk.mounted === false) return `${formatBytes(disk.capacityBytes)} · not mounted`;
+  const unallocated = disk.capacityBytes - disk.totalBytes;
+  return `Device ${formatBytes(disk.capacityBytes)} · ${formatBytes(unallocated)} unallocated`;
+}
+
 function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["disks"] }) {
   const total = sumDisks(disks);
+  const rows = disks.length > 1 || disks.some((disk) => disk.name !== undefined);
   return (
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
@@ -354,19 +377,32 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
       {disks.some((disk) => disk.fsType === "apfs") ? (
         <Caption theme={theme} text="APFS container: all volumes sharing it" />
       ) : null}
-      {/* A single disk is the total itself: its meter, not a repeat of the same numbers. */}
-      {disks.length === 1 ? <Meter theme={theme} percent={total.percent} height={METER_HEIGHT - 2} /> : null}
-      {disks.length > 1 ? disks.map((disk) => {
+      {/* A single disk is the total itself: its meter, not a repeat of the same numbers. A device
+          listed in the settings keeps its row, which names it. */}
+      {rows ? null : <Meter theme={theme} percent={total.percent} height={METER_HEIGHT - 2} />}
+      {rows ? disks.map((disk) => {
         const percent = diskPercent(disk);
+        const capacity = capacityDetail(disk);
+        if (disk.mounted === false) {
+          return (
+            <View key={disk.mount} style={{ flexDirection: "row", gap: ICON_GAP, paddingLeft: ICON_SIZE + ICON_GAP }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: FONT_SIZE - 1 }}>
+                {formatDiskLabel(disk)}
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 1 }}>{capacity}</Text>
+            </View>
+          );
+        }
         return (
           <View key={disk.mount} style={{ gap: 3, paddingLeft: ICON_SIZE + ICON_GAP }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
               <Text
                 numberOfLines={1}
                 ellipsizeMode="middle"
+                accessibilityLabel={[disk.name, ...(disk.mounts ?? [disk.mount])].filter(Boolean).join(", ")}
                 style={{ flex: 1, color: theme.colors.foreground, fontSize: FONT_SIZE - 1 }}
               >
-                {disk.mount}
+                {formatDiskLabel(disk)}
               </Text>
               <Text
                 style={{
@@ -382,9 +418,58 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
               </Text>
             </View>
             <Meter theme={theme} percent={percent} height={METER_HEIGHT - 2} />
+            {capacity ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 2 }}>{capacity}</Text>
+            ) : null}
           </View>
         );
       }) : null}
+    </View>
+  );
+}
+
+/**
+ * With a container limit, the machine it runs on: a container can slow down well under its own
+ * limit when the machine itself is saturated.
+ */
+function HostSection({
+  theme,
+  host,
+  history,
+}: {
+  theme: PluginTheme;
+  host: NonNullable<HostStats["host"]>;
+  history: HostStats["history"];
+}) {
+  const ram = memoryPercent(host.memory);
+  return (
+    <View style={{ gap: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
+      <View style={{ gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
+          <Icon name="Server" size={ICON_SIZE} color={theme.colors.foregroundMuted} />
+          <Text style={{ color: theme.colors.foreground, fontSize: FONT_SIZE }}>Host</Text>
+        </View>
+        <Caption
+          theme={theme}
+          text={`up ${formatUptime(host.uptimeSeconds)} · load ${formatLoad(host.loadAverage)}`}
+        />
+      </View>
+      <PreviewRow
+        theme={theme}
+        icon="Cpu"
+        label={`CPU · ${formatCores(host.cpuCount)}`}
+        value={formatPercent(host.cpuPercent)}
+        color={loadColor(theme, host.cpuPercent)}
+        values={history.map((s) => s.hostCpuPercent ?? 0)}
+      />
+      <PreviewRow
+        theme={theme}
+        icon="MemoryStick"
+        label={`RAM · ${formatBytes(host.memory.usedBytes)} / ${formatBytes(host.memory.totalBytes)}`}
+        value={formatPercent(ram)}
+        color={loadColor(theme, ram)}
+        values={history.map((s) => s.hostMemoryPercent ?? 0)}
+      />
     </View>
   );
 }
@@ -406,23 +491,31 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
   }
 
   const { current, history, memory, network, disks } = data;
+  const cgroup = data.cgroup ?? null;
 
   return (
     <View style={rootStyle}>
       <View style={{ gap: 2 }}>
         <Text style={{ color: theme.colors.foreground, fontSize: FONT_SIZE + 1 }}>{data.hostname}</Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 1 }}>
-          up {formatUptime(data.uptimeSeconds)} · load{" "}
-          {data.loadAverage.map((n) => n.toFixed(2)).join(" ")}
+          up {formatUptime(data.uptimeSeconds)}
+          {/* The host's load average counts every tenant of the machine; CPU pressure counts the
+              time this container's tasks waited for CPU. */}
+          {cgroup?.cpuLimited
+            ? cgroup.cpuPressure
+              ? ` · CPU pressure ${formatPressure(cgroup.cpuPressure)}`
+              : null
+            : ` · load ${formatLoad(data.loadAverage)}`}
         </Text>
       </View>
       <PreviewRow
         theme={theme}
         icon="Cpu"
-        label={`CPU · ${data.cpuCount} cores`}
+        label={`CPU · ${formatCores(data.cpuCount)}`}
         value={formatPercent(current.cpuPercent)}
         color={loadColor(theme, current.cpuPercent)}
         values={history.map((s) => s.cpuPercent)}
+        detail={cgroup?.cpuLimited ? CONTAINER_LIMIT : undefined}
       />
       <PreviewRow
         theme={theme}
@@ -431,7 +524,7 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
         value={formatPercent(memoryPercent(memory))}
         color={severityColor(theme, memorySeverity(memory))}
         values={history.map((s) => s.memoryPercent)}
-        detail={memoryDetail(memory)}
+        detail={memoryDetail(memory, cgroup?.memoryLimited ?? false)}
       />
       {network ? (
         <>
@@ -454,6 +547,7 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
         </>
       ) : null}
       {disks.length > 0 ? <DiskSection theme={theme} disks={disks} /> : null}
+      {data.host ? <HostSection theme={theme} host={data.host} history={history} /> : null}
     </View>
   );
 }
