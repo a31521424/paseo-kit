@@ -11,11 +11,12 @@ import {
 } from "../shared/stats";
 
 const REFRESH_MS = 2000;
+export const HOST_STATS_QUERY_KEY = ["host-stats"];
 
 export function useHostStats() {
   const getStats = useRpc(hostStatsRpc);
   return useQuery({
-    queryKey: ["host-stats"],
+    queryKey: HOST_STATS_QUERY_KEY,
     queryFn: () => getStats({}),
     refetchInterval: REFRESH_MS,
   });

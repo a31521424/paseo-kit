@@ -8,5 +8,7 @@ export const settingsDefinition = defineSettings({
   schema: z.object({
     /** The Latency line in the sidebar footer, which pings the host every two seconds. */
     showLatency: z.boolean().default(false),
+    /** A disk mounted at one of these paths is left out of the disk figures. */
+    hiddenMounts: z.array(z.string()).default([]),
   }),
 });
