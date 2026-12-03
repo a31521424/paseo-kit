@@ -26,6 +26,7 @@ complete, self-contained Paseo plugin project.
 - **Host monitor** screen with the same readout. Its header host picker selects the host the sidebar line shows.
 - Samples every 2 s on the daemon, keeps history in memory. Network speed needs Linux or Windows.
 - In a Linux container with a CPU or memory limit (cgroup v2), CPU, RAM and uptime describe the container, and CPU pressure replaces the host's load average.
+- A disk mounted in several places is one row listing its mount points.
 
 ### ccusage-stats
 

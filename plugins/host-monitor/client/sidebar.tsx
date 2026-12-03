@@ -14,6 +14,7 @@ import {
   formatBytes,
   formatCompactRate,
   formatCores,
+  formatMounts,
   formatPercent,
   formatPressure,
   formatRate,
@@ -376,9 +377,10 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
               <Text
                 numberOfLines={1}
                 ellipsizeMode="middle"
+                accessibilityLabel={(disk.mounts ?? [disk.mount]).join(", ")}
                 style={{ flex: 1, color: theme.colors.foreground, fontSize: FONT_SIZE - 1 }}
               >
-                {disk.mount}
+                {formatMounts(disk.mounts ?? [disk.mount])}
               </Text>
               <Text
                 style={{

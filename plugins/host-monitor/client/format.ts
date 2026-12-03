@@ -52,6 +52,17 @@ export function formatCores(cores: number): string {
   return `${cores} ${cores === 1 ? "core" : "cores"}`;
 }
 
+/**
+ * A disk mounted in several places: "/data", "/data, /srv/app", "/data, /srv/app +2". Two paths
+ * fit a popover row; the count says how many more there are.
+ */
+export function formatMounts(mounts: readonly string[]): string {
+  const [first = "", second] = mounts;
+  if (second === undefined) return first;
+  const more = mounts.length - 2;
+  return `${first}, ${second}${more > 0 ? ` +${more}` : ""}`;
+}
+
 /** PSI averages in percent, like the load average's three numbers: "0.0% 1.2% 0.8%". */
 export function formatPressure(averages: readonly number[]): string {
   return averages.map((value) => `${value.toFixed(1)}%`).join(" ");

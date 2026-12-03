@@ -10,7 +10,13 @@ const sampleSchema = z.object({
 });
 
 const diskSchema = z.object({
+  /** The first of `mounts`; statfs reads the disk through it. */
   mount: z.string(),
+  /**
+   * Every directory the device is mounted on (bind mounts), shortest first; files mounted from it,
+   * such as a container's /etc/hosts, only when it has no directory. Absent from older daemons.
+   */
+  mounts: z.array(z.string()).optional(),
   device: z.string(),
   fsType: z.string(),
   totalBytes: z.number(),
