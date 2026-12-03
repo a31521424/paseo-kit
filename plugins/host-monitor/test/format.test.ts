@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatCores, formatLoad, formatMounts, formatPressure } from "../client/format";
+import { formatCores, formatDiskLabel, formatLoad, formatMounts, formatPressure } from "../client/format";
 
 test("formats cores and pressure", () => {
   assert.equal(formatCores(1), "1 core");
@@ -14,4 +14,10 @@ test("labels a disk with its mount points", () => {
   assert.equal(formatMounts(["/data"]), "/data");
   assert.equal(formatMounts(["/data", "/srv/app"]), "/data, /srv/app");
   assert.equal(formatMounts(["/data", "/srv/app", "/home/user", "/srv/app cache"]), "/data, /srv/app +2");
+});
+
+test("labels a listed device with its name and mount points", () => {
+  assert.equal(formatDiskLabel({ mount: "/data", mounts: ["/data", "/srv/app"] }), "/data, /srv/app");
+  assert.equal(formatDiskLabel({ name: "sda1", mount: "/data", mounts: ["/data"] }), "sda1 · /data");
+  assert.equal(formatDiskLabel({ name: "nvme1n1", mount: "/dev/nvme1n1", mounts: [] }), "nvme1n1");
 });

@@ -63,6 +63,13 @@ export function formatMounts(mounts: readonly string[]): string {
   return `${first}, ${second}${more > 0 ? ` +${more}` : ""}`;
 }
 
+/** A disk row's label: a listed device's name first, then where it is mounted. */
+export function formatDiskLabel(disk: { name?: string; mount: string; mounts?: readonly string[] }): string {
+  const mounts = formatMounts(disk.mounts ?? [disk.mount]);
+  if (!disk.name) return mounts;
+  return mounts ? `${disk.name} · ${mounts}` : disk.name;
+}
+
 /** PSI averages in percent, like the load average's three numbers: "0.0% 1.2% 0.8%". */
 export function formatPressure(averages: readonly number[]): string {
   return averages.map((value) => `${value.toFixed(1)}%`).join(" ");

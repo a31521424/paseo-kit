@@ -60,10 +60,12 @@ export function diskPercent(disk: Pick<DiskUsage, "usedBytes" | "availableBytes"
   return usable > 0 ? (disk.usedBytes / usable) * 100 : 0;
 }
 
-/** All disks added together, as one figure for the sidebar. */
+/** All mounted disks added together, as one figure for the sidebar. */
 export function sumDisks(disks: readonly DiskUsage[]) {
   const sum = { totalBytes: 0, usedBytes: 0, availableBytes: 0 };
   for (const disk of disks) {
+    // A listed device with nothing mounted has a size but no usage.
+    if (disk.mounted === false) continue;
     sum.totalBytes += disk.totalBytes;
     sum.usedBytes += disk.usedBytes;
     sum.availableBytes += disk.availableBytes;
