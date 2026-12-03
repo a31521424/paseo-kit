@@ -13,7 +13,7 @@ const sampleSchema = z.object({
 });
 
 const diskSchema = z.object({
-  /** The first of `mounts`; statfs reads the disk through it. */
+  /** The first of `mounts`; for a listed device that is not mounted, its /dev path. */
   mount: z.string(),
   /**
    * Every directory the device is mounted on (bind mounts), shortest first; files mounted from it,
@@ -22,6 +22,15 @@ const diskSchema = z.object({
   mounts: z.array(z.string()).optional(),
   device: z.string(),
   fsType: z.string(),
+  /** A block device listed by name in the settings: its kernel name, such as "nvme1n1". */
+  name: z.string().optional(),
+  /**
+   * A listed device's whole size, when clearly larger than its filesystem (space left unallocated)
+   * or when nothing on it is mounted.
+   */
+  capacityBytes: z.number().optional(),
+  /** False for a listed device with no mounted filesystem: only its capacity is known. */
+  mounted: z.boolean().optional(),
   totalBytes: z.number(),
   usedBytes: z.number(),
   /** Free space an unprivileged user can still write; excludes blocks reserved for root. */

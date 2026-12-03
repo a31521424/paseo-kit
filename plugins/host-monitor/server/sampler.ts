@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, type Stats } from "node:fs";
 import { stat, statfs } from "node:fs/promises";
 import os from "node:os";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { hostStatsRpc } from "../shared/stats";
-import { isHiddenDisk, normalizeMountList } from "../shared/mounts";
+import { isHiddenDisk, normalizeMountList, normalizeShownList } from "../shared/mounts";
 import type { CgroupStatus, DiskUsage, HostSample, MemoryPressure, MemoryUsage } from "../shared/stats";
+import { classifyEntry, kernelName, readBlockDevices, type BlockDevices } from "./block-devices";
 import {
   NO_LIMITS,
   cgroupCpuPercent,
@@ -18,12 +19,15 @@ import {
   readContainerUptime,
   type CgroupLimits,
 } from "./cgroup";
+import { fsTypeAt, mergeListed, unescapeMountField, type DiskReading, type PathReading } from "./disks";
 
 const execFileAsync = promisify(execFile);
 
 const SAMPLE_INTERVAL_MS = 2000;
 // Disk usage moves slowly; there is no point in asking the kernel every two seconds.
 const DISK_INTERVAL_MS = 30_000;
+// A path listed in the settings may sit on a network filesystem that no longer answers.
+const LISTED_PATH_TIMEOUT_MS = 3000;
 const HISTORY_LENGTH = 90;
 // Virtual interfaces mirror traffic already counted on the physical one.
 const IGNORED_INTERFACE = /^(lo|veth|docker|br-|virbr)/;
@@ -193,16 +197,6 @@ interface DeviceMounts {
   mounts: string[];
 }
 
-interface DiskReading extends DiskUsage {
-  /** Every mount point of the device, files included; a hidden path among them hides the disk. */
-  allMounts: string[];
-}
-
-/** /proc/mounts writes spaces and other awkward characters as octal escapes, e.g. "\040". */
-function unescapeMountField(field: string): string {
-  return field.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
-}
-
 /**
  * Linux: filesystems backed by a block device in /proc/mounts, grouped by device. Pseudo and
  * memory-backed filesystems are not disks, and network mounts are skipped because statfs on a dead
@@ -227,14 +221,8 @@ export function orderMounts(mounts: readonly string[]): string[] {
 }
 
 /** Local disks; elsewhere, or when nothing qualifies (a container on overlayfs), the root filesystem alone. */
-function readLocalMounts(): DeviceMounts[] {
-  let raw = "";
-  try {
-    raw = readFileSync("/proc/mounts", "utf8");
-  } catch {
-    // Not Linux: fall back to the root filesystem below.
-  }
-  const devices = parseLocalMounts(raw);
+function readLocalMounts(procMounts: string): DeviceMounts[] {
+  const devices = parseLocalMounts(procMounts);
   if (devices.length === 0) {
     // On macOS the root is always APFS (the Node versions Paseo runs on need macOS 11 or later), and
     // statfs reports the whole container: every volume in it, not just the system or data volume.
@@ -243,11 +231,8 @@ function readLocalMounts(): DeviceMounts[] {
   return devices;
 }
 
-async function isDirectory(file: string): Promise<boolean> {
-  return stat(file).then(
-    (stats) => stats.isDirectory(),
-    () => false,
-  );
+async function statOrNull(file: string): Promise<Stats | null> {
+  return stat(file).catch(() => null);
 }
 
 /**
@@ -255,9 +240,12 @@ async function isDirectory(file: string): Promise<boolean> {
  * files from the host's disk (/etc/hosts, /etc/resolv.conf); those name the disk only when no
  * directory does.
  */
-async function readDisk({ device, fsType, mounts: allMounts }: DeviceMounts): Promise<DiskReading | null> {
-  const directories = await Promise.all(allMounts.map(isDirectory));
-  const mounts = orderMounts(allMounts.filter((_, index) => directories[index]));
+async function readDisk(
+  { device, fsType, mounts: allMounts }: DeviceMounts,
+  blockDevices: BlockDevices,
+): Promise<DiskReading | null> {
+  const stats = await Promise.all(allMounts.map(statOrNull));
+  const mounts = orderMounts(allMounts.filter((_, index) => stats[index]?.isDirectory()));
   if (mounts.length === 0) mounts.push(...orderMounts(allMounts));
   const mount = mounts[0]!;
   try {
@@ -274,17 +262,85 @@ async function readDisk({ device, fsType, mounts: allMounts }: DeviceMounts): Pr
       totalBytes,
       usedBytes: totalBytes - fs.bfree * fs.bsize,
       availableBytes: fs.bavail * fs.bsize,
+      pinned: false,
+      dev: stats[allMounts.indexOf(mount)]?.dev ?? null,
+      kernel: kernelName(device, blockDevices),
     };
   } catch {
     return null;
   }
 }
 
-async function readDisks(): Promise<DiskReading[]> {
-  const disks = await Promise.all(readLocalMounts().map(readDisk));
-  return disks
-    .filter((disk): disk is DiskReading => disk !== null)
-    .sort((a, b) => a.mount.localeCompare(b.mount));
+/**
+ * Reads the paths listed in the settings. Any of them may be on a network filesystem whose server
+ * is gone, where stat and statfs never return: each read gets a deadline, a path still waiting
+ * from an earlier round is skipped rather than asked again, and each failure is logged once.
+ */
+function createPathReader() {
+  const waiting = new Set<string>();
+  const warned = new Set<string>();
+  const warnOnce = (target: string, reason: string) => {
+    if (warned.has(target)) return;
+    warned.add(target);
+    console.warn(`[host-monitor] Leaving out ${target}: ${reason}`);
+  };
+  return async (target: string, procMounts: string): Promise<PathReading | null> => {
+    if (waiting.has(target)) return null;
+    waiting.add(target);
+    const reading = Promise.all([stat(target), statfs(target)]).finally(() => waiting.delete(target));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), LISTED_PATH_TIMEOUT_MS);
+    });
+    try {
+      const result = await Promise.race([reading, deadline]);
+      if (result === "timeout") {
+        warnOnce(target, `no answer within ${LISTED_PATH_TIMEOUT_MS / 1000} s`);
+        return null;
+      }
+      const [stats, fs] = result;
+      warned.delete(target);
+      const totalBytes = fs.blocks * fs.bsize;
+      return {
+        path: target,
+        dev: stats.dev,
+        fsType: fsTypeAt(target, procMounts),
+        totalBytes,
+        usedBytes: totalBytes - fs.bfree * fs.bsize,
+        availableBytes: fs.bavail * fs.bsize,
+      };
+    } catch (error) {
+      warnOnce(target, error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+async function readDisks(
+  shown: readonly string[],
+  readPath: ReturnType<typeof createPathReader>,
+): Promise<DiskReading[]> {
+  let procMounts = "";
+  try {
+    procMounts = readFileSync("/proc/mounts", "utf8");
+  } catch {
+    // Not Linux: fall back to the root filesystem.
+  }
+  // sysfs is only read when the settings list something to show.
+  const blockDevices: BlockDevices = shown.length > 0 ? readBlockDevices() : new Map();
+  const detected = await Promise.all(readLocalMounts(procMounts).map((mounts) => readDisk(mounts, blockDevices)));
+  const entries = shown.map((entry) => classifyEntry(entry, blockDevices));
+  const devices = entries.flatMap((entry) => (entry?.kind === "device" ? [blockDevices.get(entry.name)!] : []));
+  const paths = await Promise.all(
+    entries.flatMap((entry) => (entry?.kind === "path" ? [readPath(entry.path, procMounts)] : [])),
+  );
+  return mergeListed(
+    detected.filter((disk): disk is DiskReading => disk !== null),
+    devices,
+    paths.filter((reading): reading is PathReading => reading !== null),
+  );
 }
 
 export type HostStats = RpcOutput<typeof hostStatsRpc>;
@@ -308,8 +364,11 @@ function readContainerMemory(limit: CgroupLimits["memory"]): MemoryUsage | null 
 
 export function startSampler(): {
   read(): Promise<HostStats>;
-  /** Leave out disks mounted at one of these paths. */
-  hideMounts(paths: readonly string[]): void;
+  /**
+   * Leave out auto-detected disks mounted at one of the hidden paths; add the shown devices and
+   * paths. Resolves once the disks have been read with them.
+   */
+  configureDisks(settings: { hidden: readonly string[]; shown: readonly string[] }): Promise<void>;
   stop(): void;
 } {
   const isMac = process.platform === "darwin";
@@ -327,7 +386,10 @@ export function startSampler(): {
   let networkTotals = previousNet;
   let disks: DiskReading[] = [];
   let diskRead: Promise<void> | null = null;
+  let nextDiskRead: Promise<void> | null = null;
   let hiddenMounts: string[] = [];
+  let shownDisks: string[] = [];
+  const readPath = createPathReader();
   let macMemory: MemoryUsage | null = null;
   let macMemoryRead: Promise<void> | null = null;
   let memory = readMemory();
@@ -395,10 +457,16 @@ export function startSampler(): {
     networkTotals = net;
   };
 
-  const refreshDisks = () => {
-    // A slow disk must not pile up reads behind it.
-    if (diskRead) return;
-    diskRead = readDisks()
+  const refreshDisks = (): Promise<void> => {
+    // A slow disk must not pile up reads behind it: at most one more read waits for this one.
+    if (diskRead) {
+      nextDiskRead ??= diskRead.then(() => {
+        nextDiskRead = null;
+        return refreshDisks();
+      });
+      return nextDiskRead;
+    }
+    diskRead = readDisks(shownDisks, readPath)
       .then((next) => {
         disks = next;
       })
@@ -406,11 +474,12 @@ export function startSampler(): {
       .finally(() => {
         diskRead = null;
       });
+    return diskRead;
   };
 
   // On macOS the first sample waits for vm_stat, so the history does not open with os.freemem's figure.
   const firstSample = isMac ? refreshMacMemory().then(tick) : Promise.resolve(tick());
-  refreshDisks();
+  void refreshDisks();
   const timer = setInterval(tick, SAMPLE_INTERVAL_MS);
   const diskTimer = setInterval(refreshDisks, DISK_INTERVAL_MS);
 
@@ -452,8 +521,9 @@ export function startSampler(): {
           ? { rxTotalBytes: networkTotals.rx, txTotalBytes: networkTotals.tx }
           : null,
         disks: disks
-          .filter((disk) => !isHiddenDisk(disk.allMounts, hiddenMounts))
-          .map(({ allMounts: _allMounts, ...disk }) => disk),
+          // What the settings list is always shown; the hidden list only covers auto-detected disks.
+          .filter((disk) => disk.pinned || !isHiddenDisk(disk.allMounts, hiddenMounts))
+          .map(({ allMounts: _allMounts, pinned: _pinned, dev: _dev, kernel: _kernel, ...disk }) => disk),
         sampleIntervalMs: SAMPLE_INTERVAL_MS,
         current: current ?? {
           at: Date.now(),
@@ -465,8 +535,10 @@ export function startSampler(): {
         history: [...history],
       };
     },
-    hideMounts(paths) {
-      hiddenMounts = normalizeMountList(paths);
+    configureDisks({ hidden, shown }) {
+      hiddenMounts = normalizeMountList(hidden);
+      shownDisks = normalizeShownList(shown);
+      return refreshDisks();
     },
     stop() {
       clearInterval(timer);

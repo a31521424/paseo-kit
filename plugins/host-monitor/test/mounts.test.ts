@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { orderMounts, parseLocalMounts } from "../server/sampler";
-import { formatMountList, isHiddenDisk, parseMountList } from "../shared/mounts";
+import { formatMountList, isHiddenDisk, parseMountList, parseShownList } from "../shared/mounts";
 
 const PROC_MOUNTS = [
   "overlay / overlay rw,relatime 0 0",
@@ -44,4 +44,13 @@ test("hides a disk when one of its mount points is a hidden path", () => {
   assert.equal(isHiddenDisk(["/scratch", "/etc/hosts"], ["/scratch"]), true);
   assert.equal(isHiddenDisk(["/data", "/srv/app"], ["/scratch"]), false);
   assert.equal(isHiddenDisk(["/data"], []), false);
+});
+
+test("parses the list of disks to show", () => {
+  assert.deepEqual(parseShownList(" /tmp/ , nvme1n1, /dev/mapper/vg-data,/srv/../etc, not a name, , /tmp"), [
+    "/tmp",
+    "nvme1n1",
+    "/dev/mapper/vg-data",
+  ]);
+  assert.deepEqual(parseShownList(""), []);
 });

@@ -26,7 +26,7 @@ complete, self-contained Paseo plugin project.
 - Popover with about three minutes of history per metric, usage of each local disk, uptime and load average.
 - Samples every 2 s on the daemon, keeps history in memory. Network speed needs Linux.
 - In a Linux container with a CPU or memory limit (cgroup v2), CPU, RAM and uptime describe the container, and CPU pressure replaces the host's load average; a Host section in the popover keeps the machine's own CPU, RAM, load and uptime.
-- A disk mounted in several places is one row listing its mount points; the settings can hide disks by mount point.
+- A disk mounted in several places is one row listing its mount points; the settings can hide disks by mount point, or add paths and whole block devices the detection skips.
 
 ### ccusage-stats
 

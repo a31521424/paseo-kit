@@ -14,8 +14,8 @@ import {
   formatBytes,
   formatCompactRate,
   formatCores,
+  formatDiskLabel,
   formatLoad,
-  formatMounts,
   formatPercent,
   formatPressure,
   formatRate,
@@ -90,7 +90,7 @@ function metricsOf(stats: HostStats): Metric[] {
       severity: memorySeverity(memory),
     },
   ];
-  if (disks.length > 0) {
+  if (disks.some((disk) => disk.mounted !== false)) {
     const { percent } = sumDisks(disks);
     metrics.push({
       key: "disk",
@@ -231,7 +231,7 @@ function describe(stats: HostStats): string {
     `memory ${formatPercent(memoryPercent(memory))}`,
   ];
   if (memory.pressure) parts.push(`memory pressure ${memory.pressure}`);
-  if (disks.length > 0) parts.push(`disk ${formatPercent(sumDisks(disks).percent)}`);
+  if (disks.some((disk) => disk.mounted !== false)) parts.push(`disk ${formatPercent(sumDisks(disks).percent)}`);
   if (network) {
     parts.push(
       `download ${formatRate(current.rxBytesPerSec)}`,
@@ -348,8 +348,17 @@ function memoryDetail(memory: HostStats["memory"], containerLimit: boolean): str
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
+/** A listed device's own size: all of it when nothing is mounted, else the part outside the filesystem. */
+function capacityDetail(disk: HostStats["disks"][number]): string | undefined {
+  if (disk.capacityBytes === undefined) return undefined;
+  if (disk.mounted === false) return `${formatBytes(disk.capacityBytes)} · not mounted`;
+  const unallocated = disk.capacityBytes - disk.totalBytes;
+  return `Device ${formatBytes(disk.capacityBytes)} · ${formatBytes(unallocated)} unallocated`;
+}
+
 function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["disks"] }) {
   const total = sumDisks(disks);
+  const rows = disks.length > 1 || disks.some((disk) => disk.name !== undefined);
   return (
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
@@ -368,20 +377,32 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
       {disks.some((disk) => disk.fsType === "apfs") ? (
         <Caption theme={theme} text="APFS container: all volumes sharing it" />
       ) : null}
-      {/* A single disk is the total itself: its meter, not a repeat of the same numbers. */}
-      {disks.length === 1 ? <Meter theme={theme} percent={total.percent} height={METER_HEIGHT - 2} /> : null}
-      {disks.length > 1 ? disks.map((disk) => {
+      {/* A single disk is the total itself: its meter, not a repeat of the same numbers. A device
+          listed in the settings keeps its row, which names it. */}
+      {rows ? null : <Meter theme={theme} percent={total.percent} height={METER_HEIGHT - 2} />}
+      {rows ? disks.map((disk) => {
         const percent = diskPercent(disk);
+        const capacity = capacityDetail(disk);
+        if (disk.mounted === false) {
+          return (
+            <View key={disk.mount} style={{ flexDirection: "row", gap: ICON_GAP, paddingLeft: ICON_SIZE + ICON_GAP }}>
+              <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: FONT_SIZE - 1 }}>
+                {formatDiskLabel(disk)}
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 1 }}>{capacity}</Text>
+            </View>
+          );
+        }
         return (
           <View key={disk.mount} style={{ gap: 3, paddingLeft: ICON_SIZE + ICON_GAP }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
               <Text
                 numberOfLines={1}
                 ellipsizeMode="middle"
-                accessibilityLabel={(disk.mounts ?? [disk.mount]).join(", ")}
+                accessibilityLabel={[disk.name, ...(disk.mounts ?? [disk.mount])].filter(Boolean).join(", ")}
                 style={{ flex: 1, color: theme.colors.foreground, fontSize: FONT_SIZE - 1 }}
               >
-                {formatMounts(disk.mounts ?? [disk.mount])}
+                {formatDiskLabel(disk)}
               </Text>
               <Text
                 style={{
@@ -397,6 +418,9 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
               </Text>
             </View>
             <Meter theme={theme} percent={percent} height={METER_HEIGHT - 2} />
+            {capacity ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 2 }}>{capacity}</Text>
+            ) : null}
           </View>
         );
       }) : null}

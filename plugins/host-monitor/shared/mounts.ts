@@ -15,6 +15,25 @@ export function parseMountList(text: string): string[] {
   return normalizeMountList(text.split(","));
 }
 
+/**
+ * Entries of the list of disks to show: absolute paths, normalized like hidden mount points, and
+ * bare device names such as "nvme1n1". Paths with ".." are dropped, since they could point anywhere.
+ */
+export function normalizeShownList(entries: readonly string[]): string[] {
+  const normalized: string[] = [];
+  for (const raw of entries) {
+    const entry = raw.trim();
+    if (/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(entry)) normalized.push(entry);
+    else if (entry.startsWith("/") && !entry.split("/").includes("..")) normalized.push(...normalizeMountList([entry]));
+  }
+  return [...new Set(normalized)];
+}
+
+/** "/tmp, nvme1n1" -> ["/tmp", "nvme1n1"]. */
+export function parseShownList(text: string): string[] {
+  return normalizeShownList(text.split(","));
+}
+
 export function formatMountList(paths: readonly string[]): string {
   return paths.join(", ");
 }

@@ -3,15 +3,16 @@ import { SettingsAction, SettingsCard, SettingsInput, SettingsSection } from "@g
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { formatMountList, parseMountList } from "../shared/mounts";
+import { formatMountList, parseMountList, parseShownList } from "../shared/mounts";
 import { settingsDefinition } from "../shared/settings";
 import { HOST_STATS_QUERY_KEY } from "./stats";
 
 export function SettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(settingsDefinition);
   const queryClient = useQueryClient();
-  // The text being edited; null until it changes.
-  const [draft, setDraft] = useState<string | null>(null);
+  // The text being edited in each field; null until it changes.
+  const [hiddenDraft, setHiddenDraft] = useState<string | null>(null);
+  const [shownDraft, setShownDraft] = useState<string | null>(null);
 
   if (settings.status !== "ready") {
     return (
@@ -20,17 +21,18 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
       </Text>
     );
   }
-  const saved = formatMountList(settings.values.hiddenMounts);
-  const dirty = draft !== null && formatMountList(parseMountList(draft)) !== saved;
+  const savedHidden = formatMountList(settings.values.hiddenMounts);
+  const savedShown = formatMountList(settings.values.shownDisks);
+  const hiddenMounts = hiddenDraft === null ? settings.values.hiddenMounts : parseMountList(hiddenDraft);
+  const shownDisks = shownDraft === null ? settings.values.shownDisks : parseShownList(shownDraft);
+  const dirty = formatMountList(hiddenMounts) !== savedHidden || formatMountList(shownDisks) !== savedShown;
   const save = () => {
-    if (draft === null) return;
-    void settings
-      .save({ ...settings.values, hiddenMounts: parseMountList(draft) }, settings.revision)
-      .then((ok) => {
-        if (!ok) return;
-        setDraft(null);
-        void queryClient.invalidateQueries({ queryKey: HOST_STATS_QUERY_KEY });
-      });
+    void settings.save({ ...settings.values, hiddenMounts, shownDisks }, settings.revision).then((ok) => {
+      if (!ok) return;
+      setHiddenDraft(null);
+      setShownDraft(null);
+      void queryClient.invalidateQueries({ queryKey: HOST_STATS_QUERY_KEY });
+    });
   };
 
   return (
@@ -39,13 +41,20 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
         <SettingsCard>
           <SettingsInput
             label="Hidden mount points"
-            hint="Paths separated by commas. A disk mounted at any of them is left out of the disk list and the sidebar total, such as a scratch disk shared by every container on the machine."
-            initialValue={saved}
+            hint="Paths separated by commas. A detected disk mounted at any of them is left out of the disk list and the sidebar total, such as a scratch disk shared by every container on the machine."
+            initialValue={savedHidden}
             placeholder="/scratch, /mnt/cache"
-            onChangeText={setDraft}
+            onChangeText={setHiddenDraft}
+          />
+          <SettingsInput
+            label="Show paths and devices"
+            hint="Separated by commas, and shown even when hidden above. A path adds the filesystem it is on, such as /tmp on an overlay or a network mount. A device name (nvme1n1, /dev/sdb, /dev/mapper/vg-data) adds the whole device with its size, mounted or not. A device already listed gains the path or name instead of a second row."
+            initialValue={savedShown}
+            placeholder="/tmp, nvme1n1"
+            onChangeText={setShownDraft}
           />
           <SettingsAction
-            label={settings.saveError ?? "Save hidden mount points"}
+            label={settings.saveError ?? "Save disk settings"}
             actionLabel="Save"
             disabled={!dirty || settings.saving}
             onPress={save}
