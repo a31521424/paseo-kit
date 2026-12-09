@@ -1,6 +1,6 @@
 import type { PluginTheme, RpcOutput } from "@getpaseo/plugin";
 import type { PluginPopoverProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/react-native";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useCallback, useState } from "react";
 import {
   Pressable,
@@ -391,15 +391,19 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
 
 function HostPopover({ theme, layout }: PluginPopoverProps) {
   const { data } = useHostStats();
+  // Paseo 0.20 hands a popover a bounded canvas (at most 440 high) with no scroll view or padding
+  // and cuts off what does not fit: the header stays, the rows below it scroll. Older apps put
+  // their own scroll view and padding around it; there this takes its content's height.
+  const padding = layout.compact ? 16 : 12;
   const rootStyle = {
-    gap: 10,
-    padding: layout.compact ? 16 : 12,
+    flex: 1,
+    minHeight: 0,
     minWidth: 240,
     backgroundColor: theme.colors.surface1,
   };
   if (!data) {
     return (
-      <View style={rootStyle}>
+      <View style={[rootStyle, { padding }]}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE }}>Loading...</Text>
       </View>
     );
@@ -409,51 +413,58 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
 
   return (
     <View style={rootStyle}>
-      <View style={{ gap: 2 }}>
+      <View style={{ gap: 2, paddingHorizontal: padding, paddingTop: padding }}>
         <Text style={{ color: theme.colors.foreground, fontSize: FONT_SIZE + 1 }}>{data.hostname}</Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 1 }}>
           up {formatUptime(data.uptimeSeconds)} · load{" "}
           {data.loadAverage.map((n) => n.toFixed(2)).join(" ")}
         </Text>
       </View>
-      <PreviewRow
-        theme={theme}
-        icon="Cpu"
-        label={`CPU · ${data.cpuCount} cores`}
-        value={formatPercent(current.cpuPercent)}
-        color={loadColor(theme, current.cpuPercent)}
-        values={history.map((s) => s.cpuPercent)}
-      />
-      <PreviewRow
-        theme={theme}
-        icon="MemoryStick"
-        label={`RAM · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
-        value={formatPercent(memoryPercent(memory))}
-        color={severityColor(theme, memorySeverity(memory))}
-        values={history.map((s) => s.memoryPercent)}
-        detail={memoryDetail(memory)}
-      />
-      {network ? (
-        <>
-          <PreviewRow
-            theme={theme}
-            icon="ArrowDown"
-            label="Download"
-            value={formatRate(current.rxBytesPerSec)}
-            color={theme.colors.accent}
-            values={scaleToPeak(history, (s) => s.rxBytesPerSec)}
-          />
-          <PreviewRow
-            theme={theme}
-            icon="ArrowUp"
-            label="Upload"
-            value={formatRate(current.txBytesPerSec)}
-            color={theme.colors.accent}
-            values={scaleToPeak(history, (s) => s.txBytesPerSec)}
-          />
-        </>
-      ) : null}
-      {disks.length > 0 ? <DiskSection theme={theme} disks={disks} /> : null}
+      {/* No bounce: inside the sheet's own scroll view of apps before 0.20 it would take the swipe on iOS. */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ gap: 10, paddingHorizontal: padding, paddingTop: 10, paddingBottom: padding }}
+        alwaysBounceVertical={false}
+      >
+        <PreviewRow
+          theme={theme}
+          icon="Cpu"
+          label={`CPU · ${data.cpuCount} cores`}
+          value={formatPercent(current.cpuPercent)}
+          color={loadColor(theme, current.cpuPercent)}
+          values={history.map((s) => s.cpuPercent)}
+        />
+        <PreviewRow
+          theme={theme}
+          icon="MemoryStick"
+          label={`RAM · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
+          value={formatPercent(memoryPercent(memory))}
+          color={severityColor(theme, memorySeverity(memory))}
+          values={history.map((s) => s.memoryPercent)}
+          detail={memoryDetail(memory)}
+        />
+        {network ? (
+          <>
+            <PreviewRow
+              theme={theme}
+              icon="ArrowDown"
+              label="Download"
+              value={formatRate(current.rxBytesPerSec)}
+              color={theme.colors.accent}
+              values={scaleToPeak(history, (s) => s.rxBytesPerSec)}
+            />
+            <PreviewRow
+              theme={theme}
+              icon="ArrowUp"
+              label="Upload"
+              value={formatRate(current.txBytesPerSec)}
+              color={theme.colors.accent}
+              values={scaleToPeak(history, (s) => s.txBytesPerSec)}
+            />
+          </>
+        ) : null}
+        {disks.length > 0 ? <DiskSection theme={theme} disks={disks} /> : null}
+      </ScrollView>
     </View>
   );
 }
