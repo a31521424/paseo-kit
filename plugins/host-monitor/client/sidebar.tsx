@@ -420,9 +420,11 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
           {data.loadAverage.map((n) => n.toFixed(2)).join(" ")}
         </Text>
       </View>
+      {/* No bounce: inside the sheet's own scroll view of apps before 0.20 it would take the swipe on iOS. */}
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ gap: 10, paddingHorizontal: padding, paddingTop: 10, paddingBottom: padding }}
+        alwaysBounceVertical={false}
       >
         <PreviewRow
           theme={theme}
