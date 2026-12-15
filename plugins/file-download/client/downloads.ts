@@ -1,7 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
 import { closeRpc, hostRpc, openRpc, readRpc } from "../shared/download";
-import { base64ToBytes, readFocusedTab, saveFile } from "./web";
+import { base64ToBytes, saveFile } from "./web";
 
 type Rpc = PluginClientContext["rpc"];
 
@@ -115,18 +115,6 @@ export function createHostCheck(rpc: Rpc): (serverId: string) => boolean {
       return undefined;
     })
     .catch(() => undefined);
-  // Until the answer arrives, or if the daemon cannot tell, assume a single host.
-  return (serverId) => own === null || own === serverId;
-}
-
-/**
- * Downloads the focused file tab. On any other tab of a workspace it does nothing, silently, but
- * still claims the key so the browser's "save page" dialog stays away. Returns whether it claimed
- * the key: outside a workspace, or on another host's workspace, it leaves the key alone.
- */
-export function downloadFocusedFile(rpc: Rpc, ownsServer: (serverId: string) => boolean): boolean {
-  const focused = readFocusedTab();
-  if (!focused || !ownsServer(focused.serverId)) return false;
-  if (focused.filePath) void downloadFile(rpc, focused.workspaceId, focused.filePath);
-  return true;
+  // Never send the focused file path to a host whose identity is still unknown.
+  return (serverId) => own === serverId;
 }

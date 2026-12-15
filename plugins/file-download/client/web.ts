@@ -28,7 +28,6 @@ declare const window: {
   removeEventListener(type: "keydown", listener: (event: KeyEvent) => void): void;
 };
 declare const location: { pathname: string };
-declare const localStorage: { getItem(key: string): string | null };
 declare const navigator: { platform?: string; userAgent?: string; userAgentData?: { platform?: string } } | undefined;
 
 // React Native types Blob with string parts only; browsers also take binary ones.
@@ -82,53 +81,19 @@ export function listenForSaveShortcut(onSave: (event: KeyEvent) => void): () => 
   return () => window.removeEventListener("keydown", listener);
 }
 
-export interface FocusedTab {
-  serverId: string;
-  workspaceId: string;
-  /** Set when the focused tab is a file preview. */
-  filePath: string | null;
-}
-
-interface LayoutNode {
-  kind?: string;
-  pane?: { id?: string; focusedTabId?: string; tabs?: { tabId?: string; target?: { kind?: string; path?: string } }[] };
-  group?: { children?: LayoutNode[] };
-}
-
-/**
- * The focused tab of the workspace on screen. Paseo has no plugin API for it, so this reads the tab
- * layout the app persists in local storage, which it updates as soon as tabs change. Null outside a
- * workspace or when that private format cannot be read.
- */
-export function readFocusedTab(): FocusedTab | null {
+/** The key listener runs outside Command Center and needs the workspace on screen. */
+export function currentWorkspace(): { serverId: string; workspaceId: string } | null {
   if (!isWeb) return null;
   try {
-    const route = /^\/h\/([^/]+)\/workspace\/([^/?#]+)/.exec(location.pathname);
+    const route = /^\/h\/([^/]+)\/workspace\/([^/?#]+)\/?$/.exec(location.pathname);
     if (!route) return null;
-    const serverId = decodeURIComponent(route[1] ?? "");
-    const workspaceId = decodeURIComponent(route[2] ?? "");
-    const raw = localStorage.getItem("workspace-layout-state");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { state?: unknown };
-    const state = (parsed.state ?? parsed) as {
-      layoutByWorkspace?: Record<string, { root?: LayoutNode; focusedPaneId?: string }>;
-    };
-    const layouts = state.layoutByWorkspace ?? {};
-    const layout =
-      layouts[`${serverId}:${workspaceId}`] ??
-      Object.entries(layouts).find(([key]) => key.endsWith(`:${workspaceId}`))?.[1];
-    if (!layout) return { serverId, workspaceId, filePath: null };
-    const panes: NonNullable<LayoutNode["pane"]>[] = [];
-    const walk = (node: LayoutNode | undefined) => {
-      if (!node) return;
-      if (node.kind === "pane" && node.pane) panes.push(node.pane);
-      if (node.kind === "group") node.group?.children?.forEach(walk);
-    };
-    walk(layout.root);
-    const pane = panes.find((candidate) => candidate.id === layout.focusedPaneId);
-    const target = pane?.tabs?.find((tab) => tab.tabId === pane.focusedTabId)?.target;
-    const filePath = target?.kind === "file" && typeof target.path === "string" ? target.path : null;
-    return { serverId, workspaceId, filePath };
+    // Paseo encodes IDs containing non-URL-safe characters as unpadded base64url.
+    let workspaceId = decodeURIComponent(route[2]);
+    if (workspaceId.startsWith("b64_")) {
+      const encoded = workspaceId.slice(4).replace(/-/g, "+").replace(/_/g, "/");
+      workspaceId = new TextDecoder("utf-8", { fatal: true }).decode(base64ToBytes(encoded));
+    }
+    return workspaceId ? { serverId: decodeURIComponent(route[1]), workspaceId } : null;
   } catch {
     return null;
   }

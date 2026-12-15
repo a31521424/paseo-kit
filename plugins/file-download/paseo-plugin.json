@@ -3,6 +3,6 @@
   "name": "Download file",
   "description": "Download the file you are previewing with Cmd+S or Ctrl+S, including files outside the workspace",
   "requirements": {
-    "paseo": ">=0.11.1"
+    "paseo": ">=0.19.0"
   }
 }

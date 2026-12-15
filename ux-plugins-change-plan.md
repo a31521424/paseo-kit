@@ -1,5 +1,7 @@
 # 更改说明：file-download 与 tab-recovery 插件
 
+> 历史设计记录（Paseo 0.11.2）。新版已提供归档恢复和文件菜单下载。`tab-recovery` 已退役，`file-download` 已改用官方布局 API。当前安装与迁移方式见 [README](README.zh-CN.md#旧版本迁移)。
+
 本文说明 paseo-kit 新增的两个插件，用来改善 Paseo 的体验问题。原仓库不太接收社区贡献，所以全部通过插件实现，不修改 Paseo 本身。
 
 状态：已实现，已安装到本机 daemon（0.11.2），后台接口和网页端都已测试，见第 7 节。移动端不在范围内。
