@@ -13,9 +13,7 @@
 | [`host-monitor`](plugins/host-monitor) | Host monitor | 在侧边栏底部显示 daemon 主机的 CPU、内存、磁盘和网速，点击查看历史曲线。 |
 | [`ccusage-stats`](plugins/ccusage-stats) | Token usage | 基于 [ccusage](https://github.com/ccusage/ccusage) 统计编码 agent 的 token 消耗与估算费用：今日总量、按日/周/月分 agent 分析、当前 session 消耗，以及可选的 Claude 订阅额度。 |
 | [`file-download`](plugins/file-download) | Download file | 用 Cmd+S 或 Ctrl+S 下载当前预览的文件，包括 `/tmp` 等工作区外的文件。 |
-| [`tab-recovery`](plugins/tab-recovery) | Closed agents | 列出当前工作区里被关闭（即被归档）的 agent，一键重新打开。 |
 | [`media-studio`](plugins/media-studio) | Media studio | 审看 agent 产出的图片、视频和音频：对话内卡片、带胶片条和波形时间线的流式播放器、带时间码的批注回传给 agent、大文件上传下载、支持 SSH 远程主机上的文件。 |
-| [`br-table-hotfix`](plugins/br-table-hotfix) | Table line breaks hotfix | 临时修复：agent 回复的 Markdown 表格单元格里有 `<br>` 时不再把这一行拆开（[getpaseo/paseo#8782](https://github.com/getpaseo/paseo/issues/8782)）。官方修复发布后删除。 |
 
 ### host-monitor
 
@@ -35,15 +33,12 @@
 
 ### file-download
 
+从 [Paseo 0.18.2](https://paseo.sh/changelog#release-0.18.2) 起，聊天文件链接和文件标签页菜单已支持下载。只需要菜单下载时可跳过此插件。
+
 - 在 macOS 上按 Cmd+S、在 Windows 和 Linux 上按 Ctrl+S，下载当前正在预览的文件，`/tmp` 等工作区外的文件也可以。命令面板里的 "Download current file" 效果相同。
 - 当前聚焦的不是文件（比如 agent 页面）时，快捷键什么都不做。光标在 Paseo 的文件编辑器里时，快捷键仍然是保存修改。
 - 命令面板里的 "Open downloads" 列出本页面加载以来的下载记录；插件不会主动发现或列出文件。
 - 文件按 4 MB 分块经 Paseo 连接传输，经中转或反向代理也能用。单个文件上限 1 GB。仅支持桌面版和网页端。
-
-### tab-recovery
-
-- 关闭 agent 标签页会归档该 agent。**Closed agents** 面板按关闭时间倒序列出本工作区被归档的主 agent。
-- 点 Reopen 会解除归档、恢复会话并重新打开标签，与已归档 agent 标签里的 Unarchive 按钮效果相同。daemon 端通过 `paseo agent reload` 实现，所以 daemon 的 PATH 中需要有 `paseo` CLI。
 
 ### media-studio
 
@@ -56,17 +51,18 @@
 - SSH 主机上的文件（`别名:/路径`，别名取自 `~/.ssh/config`）由该主机的 ffmpeg 处理，适合 agent 在 GPU 服务器上渲染的场景。
 - 需要 daemon 主机安装 ffmpeg，Paseo 0.15.3 及以上。播放和上传需要桌面端或浏览器。
 
-### br-table-hotfix
-
-- 临时绕过 [getpaseo/paseo#8782](https://github.com/getpaseo/paseo/issues/8782)：Paseo 在解析前把所有 `<br>` 换成换行，表格单元格里的 `<br>` 会结束这一行，单元格剩下的内容变成新的一行、落在第一列。
-- 只处理表格行里含 `<br>` 的 agent 回复。插件在这些行里改写为 U+2028（行分隔符），表格行保持完整，网页端和桌面端仍显示为换行。
-- Paseo 发版修复后删除（`paseo plugin remove br-table-hotfix`）。
-
 详细说明与限制见各插件的 `OVERVIEW.md`。
+
+## 旧版本迁移
+
+- [Paseo 0.19.0](https://paseo.sh/changelog#release-0.19.0) 已修复 Markdown 表格单元格内的 `<br>` 换行。升级客户端后可执行 `paseo plugin remove br-table-hotfix`。
+- [Paseo 0.21.0](https://paseo.sh/changelog#release-0.21.0) 可从工作区菜单或命令面板的 **Archived agents** 恢复会话。[0.21.3](https://paseo.sh/changelog#release-0.21.3) 还支持 Cmd/Ctrl+Shift+T 和关闭后的 **Undo**。所有客户端升级后可执行 `paseo plugin remove tab-recovery`。
+- 插件按 daemon 安装。旧客户端仍需这两个插件时，可使用[清理前的版本](https://github.com/a31521424/paseo-kit/tree/024c18102c0bbab963f21cf5eac702dcfcb625e5/plugins)。目录安装请先处理旧插件，再更新本地仓库。
+- 建议 daemon 至少使用 [0.12.0](https://paseo.sh/changelog#release-0.12.0)，该版本已修复插件进程内存增长问题。插件不再修改 V8 的 Maglev 设置。
 
 ## 环境要求
 
-- Paseo **0.11.1** 及以上（daemon 和 app）；`media-studio` 需要 **0.15.3** 及以上；`br-table-hotfix` 需要 **0.18.1** 及以上。
+- Paseo **0.11.1** 及以上（daemon 和 app）；`media-studio` 需要 **0.15.3** 及以上；`file-download` 需要 **0.19.0** 及以上。
 - daemon 已开启插件：**Settings → Plugins → Enable plugins**，或在 daemon 的 `config.json` 中设置 `"pluginsEnabled": true` 后执行 `paseo reload`。
 - daemon 主机上有 Node.js 和 npm（用于安装依赖）。
 
@@ -80,7 +76,6 @@
 | --- | --- | --- |
 | [Paseo](https://github.com/getpaseo/paseo) daemon 与 app | >= 0.11.1 | 在各 `paseo-plugin.json` 的 `requirements.paseo` 中声明。 |
 | Node.js 与 npm | 建议 Node 22+ | 位于 daemon 主机，用于安装依赖和执行 `ccusage-stats` 的 build 步骤。 |
-| `paseo` CLI | 与 daemon 相同 | 需在 daemon 的 PATH 中，`tab-recovery` 用它恢复 agent。标准安装自带。 |
 | Linux `/proc` | - | `host-monitor` 的网速、可用内存与磁盘列表。其他系统只显示 CPU、内存和根分区。 |
 | ffmpeg（ffprobe 可选） | 建议 6 及以上 | `media-studio` 需要，位于 daemon 主机，需含 libx264；预览 SSH 主机上的文件时，该主机也需要。 |
 | `ssh` 客户端 | - | 仅 `media-studio` 预览 SSH 主机文件时需要，密钥需免交互登录。 |
@@ -92,13 +87,13 @@
 | [`ccusage`](https://github.com/ccusage/ccusage) | 20.0.29 | MIT | `ccusage-stats` |
 | `@ccusage/ccusage-<platform>-<arch>` | 20.0.29 | MIT | `ccusage-stats`（原生二进制，`ccusage` 的可选依赖） |
 
-`host-monitor`、`file-download`、`tab-recovery` 和 `media-studio` 没有运行时 npm 依赖。
+`host-monitor`、`file-download` 和 `media-studio` 没有运行时 npm 依赖。
 
 **运行时由 Paseo 提供**（列在 `devDependencies` 中，本地安装仅用于类型检查）
 
 | 包 | 版本 | 许可证 |
 | --- | --- | --- |
-| [`@getpaseo/plugin`](https://github.com/getpaseo/paseo) | 0.11.1（`media-studio`：0.15.3） | Apache-2.0（Paseo） |
+| [`@getpaseo/plugin`](https://github.com/getpaseo/paseo) | 0.11.1（`media-studio`：0.15.3，`file-download`：0.19.0） | Apache-2.0（Paseo） |
 | `react` | 19.1.0 | MIT |
 | `react-native` | 0.81.5 | MIT |
 | `@tanstack/react-query` | ^5.90.11 | MIT |
@@ -120,9 +115,9 @@
 
 ```text
 请在本机的 Paseo daemon 上安装 https://github.com/a31521424/paseo-kit 中的 Paseo 插件。全程不要重启 Paseo daemon，否则会杀掉正在运行的 agent。
-1. 执行 `paseo --version`，版本必须 ≥ 0.11.1。执行 `npm --version`，npm 必须在 daemon 的 PATH 中，因为 ccusage-stats 安装时会执行 `npm ci --omit=dev`。
+1. 执行 `paseo --version`，安装全部插件需要 daemon 和 app 均 ≥ 0.19.0，部分安装时按各插件的 manifest 检查版本。执行 `npm --version`，npm 必须在 daemon 的 PATH 中，因为 ccusage-stats 安装时会执行 `npm ci --omit=dev`。
 2. 从 `paseo daemon status --json` 取得 `home`，读取 `<home>/config.json` 中的 `pluginsEnabled`（缺失视为 false）。如果不是 true，先停下来征求我的同意，并提醒我：插件是受信任、无沙箱的代码，可以访问这台机器。我同意后，只把该字段设为 true，保留文件其余内容，然后执行 `paseo reload --json`。
-3. 执行 `paseo plugin ls`。对 `host-monitor`、`ccusage-stats`、`file-download`、`tab-recovery` 和 `media-studio` 每个 ID 分别处理：未安装则执行 `paseo plugin install github:a31521424/paseo-kit:plugins/<id>`；SOURCE 已经是本 GitHub 仓库则执行 `paseo plugin update <id> --yes`；从其他来源安装的，先问我再决定是否删除重装。
+3. 执行 `paseo plugin ls`。对 `host-monitor`、`ccusage-stats`、`file-download` 和 `media-studio` 每个 ID 分别处理：未安装则执行 `paseo plugin install github:a31521424/paseo-kit:plugins/<id>`；SOURCE 已经是本 GitHub 仓库则执行 `paseo plugin update <id> --yes`；从其他来源安装的，先问我再决定是否删除重装。
 4. 执行 `paseo plugin ls`，每个插件都必须是 `running` 且没有错误。失败时把错误信息和 `paseo plugin logs <id>` 的输出给我。
 5. 汇报每个插件的 SOURCE 和 REVISION。
 ```
@@ -133,7 +128,6 @@
 paseo plugin install github:a31521424/paseo-kit:plugins/host-monitor
 paseo plugin install github:a31521424/paseo-kit:plugins/ccusage-stats
 paseo plugin install github:a31521424/paseo-kit:plugins/file-download
-paseo plugin install github:a31521424/paseo-kit:plugins/tab-recovery
 paseo plugin install github:a31521424/paseo-kit:plugins/media-studio
 ```
 
@@ -149,7 +143,6 @@ npm run install:all
 paseo plugin install "$PWD/plugins/host-monitor"
 paseo plugin install "$PWD/plugins/ccusage-stats"
 paseo plugin install "$PWD/plugins/file-download"
-paseo plugin install "$PWD/plugins/tab-recovery"
 paseo plugin install "$PWD/plugins/media-studio"
 paseo plugin ls
 ```
@@ -202,7 +195,7 @@ cd plugins/<id>
 npm install
 ```
 
-然后与现有插件对齐：相同的 `@getpaseo/plugin` 版本和 `requirements.paseo` 范围、相同的 `tsconfig.json`、`package.json` 的 `name` 与 ID 一致，并写一份如实的 `OVERVIEW.md`。最后把它加到上方插件表和 `.github/workflows/typecheck.yml` 的 CI 矩阵中。
+将 `@getpaseo/plugin` 锁定到支持所用 API 的最低版本，并相应设置 `requirements.paseo`。沿用现有插件的 `tsconfig.json`，确保 `package.json` 的 `name` 与 ID 一致，并写一份如实的 `OVERVIEW.md`。最后把它加到上方插件表和 `.github/workflows/typecheck.yml` 的 CI 矩阵中。
 
 ## 信任与安全
 

@@ -17,12 +17,13 @@ cd plugins/file-download && npm install
 paseo plugin install "$PWD"
 ```
 
-Requires Paseo 0.11.1 or later with plugins enabled on the daemon.
+Requires Paseo 0.19.0 or later with plugins enabled on the daemon.
 
 ## Develop
 
 ```bash
 npm run typecheck
+npm test
 paseo plugin reload file-download
 paseo plugin logs file-download
 ```
