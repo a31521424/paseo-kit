@@ -5,6 +5,7 @@ import os from "node:os";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { hostStatsRpc } from "../shared/stats";
+import type { Reading } from "./history-log";
 import {
   sumGpuMemory,
   type DiskUsage,
@@ -367,10 +368,11 @@ function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
   });
 }
 
-/** `readGpus` stands in for nvidia-smi in tests. */
+/** `readGpus` stands in for nvidia-smi in tests; `onReading` gets every sample as it is taken. */
 export function startSampler({
   readGpus = readNvidiaGpus,
-}: { readGpus?: () => Promise<GpuUsage[] | null> } = {}): {
+  onReading,
+}: { readGpus?: () => Promise<GpuUsage[] | null>; onReading?: (reading: Reading) => void } = {}): {
   read(): Promise<HostStats>;
   stop(): void;
 } {
@@ -391,6 +393,7 @@ export function startSampler({
   let gpuRead: Promise<void> | null = null;
   let gpuReadStartedAt = 0;
   const cpuTemperatureFile = findCpuTemperatureFile();
+  let stopped = false;
 
   // vm_stat runs as a separate process, so each tick uses the reading the previous one started.
   const refreshMacMemory = () => {
@@ -423,6 +426,8 @@ export function startSampler({
   };
 
   const tick = () => {
+    // The first tick may still be waiting for vm_stat or nvidia-smi when the plugin stops.
+    if (stopped) return;
     const now = Date.now();
     const cpu = readCpuTimes();
     const net = readNetworkTotals();
@@ -456,6 +461,7 @@ export function startSampler({
     };
     history.push(sample);
     if (history.length > HISTORY_LENGTH) history.shift();
+    onReading?.({ sample, memory, gpus, disks, hasNetwork: net !== null && previousNet !== null });
 
     previousCpu = cpu;
     previousNet = net;
@@ -522,6 +528,7 @@ export function startSampler({
       };
     },
     stop() {
+      stopped = true;
       clearInterval(timer);
       clearInterval(diskTimer);
     },

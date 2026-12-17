@@ -15,7 +15,7 @@ import {
   type MetricKey,
 } from "../shared/settings";
 
-const LABELS: Record<MetricKey, string> = {
+export const LABELS: Record<MetricKey, string> = {
   cpu: "CPU usage",
   cpuTemp: "CPU temperature",
   memory: "RAM",
@@ -28,7 +28,7 @@ const LABELS: Record<MetricKey, string> = {
 };
 
 // A host that cannot report a figure leaves it out of the line, whatever the switch says.
-const HINTS: Partial<Record<MetricKey, string>> = {
+export const HINTS: Partial<Record<MetricKey, string>> = {
   cpuTemp: "Linux hosts with a CPU sensor",
   gpu: "NVIDIA only",
   gpuTemp: "NVIDIA only",
