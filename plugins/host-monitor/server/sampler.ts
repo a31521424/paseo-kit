@@ -5,6 +5,7 @@ import os from "node:os";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { hostStatsRpc } from "../shared/stats";
+import type { Reading } from "./history-log";
 import type { DiskUsage, HostSample, MemoryPressure, MemoryUsage } from "../shared/stats";
 
 const execFileAsync = promisify(execFile);
@@ -234,7 +235,11 @@ async function readDisks(): Promise<DiskUsage[]> {
 
 export type HostStats = RpcOutput<typeof hostStatsRpc>;
 
-export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
+/** `onReading` gets every sample as it is taken. */
+export function startSampler({ onReading }: { onReading?: (reading: Reading) => void } = {}): {
+  read(): Promise<HostStats>;
+  stop(): void;
+} {
   const isMac = process.platform === "darwin";
   const history: HostSample[] = [];
   let previousCpu = readCpuTimes();
@@ -246,6 +251,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   let macMemory: MemoryUsage | null = null;
   let macMemoryRead: Promise<void> | null = null;
   let memory = readMemory();
+  let stopped = false;
 
   // vm_stat runs as a separate process, so each tick uses the reading the previous one started.
   const refreshMacMemory = () => {
@@ -260,6 +266,8 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   };
 
   const tick = () => {
+    // On macOS the first tick may still be waiting for vm_stat when the plugin stops.
+    if (stopped) return;
     const now = Date.now();
     const cpu = readCpuTimes();
     const net = readNetworkTotals();
@@ -278,6 +286,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
     };
     history.push(sample);
     if (history.length > HISTORY_LENGTH) history.shift();
+    onReading?.({ sample, memory, disks, hasNetwork: net !== null && previousNet !== null });
 
     previousCpu = cpu;
     previousNet = net;
@@ -334,6 +343,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
       };
     },
     stop() {
+      stopped = true;
       clearInterval(timer);
       clearInterval(diskTimer);
     },
