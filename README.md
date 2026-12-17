@@ -23,6 +23,7 @@ complete, self-contained Paseo plugin project.
 - Yellow above 70%, red above 90%; on a narrow sidebar network speed is dropped first, then disk.
 - Popover with about three minutes of history per metric, usage of each local disk, uptime and load average.
 - Samples every 2 s on the daemon, keeps history in memory. Network speed needs Linux.
+- Optional recording to daily CSV files on the host, with the figures and the number of days you choose.
 
 ### ccusage-stats
 
