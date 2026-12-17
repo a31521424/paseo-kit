@@ -359,7 +359,7 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
       {disks.length > 1 ? disks.map((disk) => {
         const percent = diskPercent(disk);
         return (
-          <View key={disk.mount} style={{ gap: 3, paddingLeft: ICON_SIZE + ICON_GAP }}>
+          <View key={disk.mount} style={{ gap: 3 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
               <Text
                 numberOfLines={1}
