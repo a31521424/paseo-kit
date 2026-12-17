@@ -30,11 +30,11 @@ export function percentSeverity(percent: number): Severity {
   return "normal";
 }
 
-/** Muted until a resource runs hot, like the built-in usage summary. */
+/** The theme's accent until a resource runs hot. */
 export function severityColor(theme: PluginTheme, severity: Severity): string {
   if (severity === "critical") return theme.colors.statusDanger;
   if (severity === "warning") return theme.colors.statusWarning;
-  return theme.colors.foregroundMuted;
+  return theme.colors.accent;
 }
 
 export function loadColor(theme: PluginTheme, percent: number): string {

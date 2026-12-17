@@ -289,6 +289,8 @@ interface PreviewRowProps {
   theme: PluginTheme;
   icon: string;
   label: string;
+  /** Muted text after the label, on the same line. */
+  summary?: string;
   value: string;
   color: string;
   values: readonly number[];
@@ -296,14 +298,21 @@ interface PreviewRowProps {
   detail?: string;
 }
 
-function PreviewRow({ theme, icon, label, value, color, values, detail }: PreviewRowProps) {
+function MetricLabel({ theme, label, summary }: { theme: PluginTheme; label: string; summary?: string }) {
+  return (
+    <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: FONT_SIZE }}>
+      {label}
+      {summary ? <Text style={{ color: theme.colors.foregroundMuted }}> · {summary}</Text> : null}
+    </Text>
+  );
+}
+
+function PreviewRow({ theme, icon, label, summary, value, color, values, detail }: PreviewRowProps) {
   return (
     <View style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
         <Icon name={icon} size={ICON_SIZE} color={theme.colors.foregroundMuted} />
-        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: FONT_SIZE }}>
-          {label}
-        </Text>
+        <MetricLabel theme={theme} label={label} summary={summary} />
         <Text
           style={{ color: theme.colors.foreground, fontSize: FONT_SIZE, fontVariant: ["tabular-nums"] }}
         >
@@ -340,9 +349,11 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: ICON_GAP }}>
         <Icon name="HardDrive" size={ICON_SIZE} color={theme.colors.foregroundMuted} />
-        <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontSize: FONT_SIZE }}>
-          Disk · {formatBytes(total.usedBytes)} / {formatBytes(total.totalBytes)}
-        </Text>
+        <MetricLabel
+          theme={theme}
+          label="Disk"
+          summary={`${formatBytes(total.usedBytes)} / ${formatBytes(total.totalBytes)}`}
+        />
         <Text
           style={{ color: theme.colors.foreground, fontSize: FONT_SIZE, fontVariant: ["tabular-nums"] }}
         >
@@ -419,7 +430,8 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
       <PreviewRow
         theme={theme}
         icon="Cpu"
-        label={`CPU · ${data.cpuCount} cores`}
+        label="CPU"
+        summary={`${data.cpuCount} cores`}
         value={formatPercent(current.cpuPercent)}
         color={loadColor(theme, current.cpuPercent)}
         values={history.map((s) => s.cpuPercent)}
@@ -427,7 +439,8 @@ function HostPopover({ theme, layout }: PluginPopoverProps) {
       <PreviewRow
         theme={theme}
         icon="MemoryStick"
-        label={`RAM · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
+        label="RAM"
+        summary={`${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
         value={formatPercent(memoryPercent(memory))}
         color={severityColor(theme, memorySeverity(memory))}
         values={history.map((s) => s.memoryPercent)}
