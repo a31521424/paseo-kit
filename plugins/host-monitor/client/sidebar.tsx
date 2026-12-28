@@ -1,10 +1,9 @@
 import type { PluginTheme, RpcOutput } from "@getpaseo/plugin";
 import type { PluginPopoverProps, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/react-native";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useCallback, useState } from "react";
 import {
   Pressable,
-  ScrollView,
   Text,
   View,
   type LayoutChangeEvent,
@@ -451,11 +450,19 @@ function HostDetails({ theme }: { theme: PluginTheme }) {
 }
 
 function HostPopover({ theme, layout, close, openScreen }: PluginPopoverProps) {
+  const padding = layout.compact ? 16 : 12;
   return (
-    <View
-      style={{ gap: 10, padding: layout.compact ? 16 : 12, minWidth: 240, backgroundColor: theme.colors.surface1 }}
-    >
-      <HostDetails theme={theme} />
+    // Since Paseo 0.20 a popover is a bounded canvas that cuts off what does not fit, so the readout
+    // scrolls and the row below it stays in view.
+    <View style={{ flex: 1, minHeight: 0, minWidth: 240, backgroundColor: theme.colors.surface1 }}>
+      {/* No bounce: apps before 0.20 wrap this in their own scroll view, which should get the swipe. */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ gap: 10, paddingHorizontal: padding, paddingTop: padding, paddingBottom: 10 }}
+        alwaysBounceVertical={false}
+      >
+        <HostDetails theme={theme} />
+      </ScrollView>
       {/* The screen header has the host picker, and the footer line follows the host picked there. */}
       <Pressable
         accessibilityRole="button"
@@ -468,6 +475,8 @@ function HostPopover({ theme, layout, close, openScreen }: PluginPopoverProps) {
           flexDirection: "row",
           alignItems: "center",
           gap: ICON_GAP,
+          marginHorizontal: padding,
+          marginBottom: padding,
           paddingVertical: 4,
           borderRadius: 6,
           backgroundColor: hovered ? theme.colors.surface2 : undefined,
