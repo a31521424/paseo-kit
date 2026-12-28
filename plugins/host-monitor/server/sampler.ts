@@ -1,7 +1,8 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import os from "node:os";
+import { createInterface, type Interface as ReadlineInterface } from "node:readline";
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { hostStatsRpc } from "../shared/stats";
@@ -15,12 +16,27 @@ const DISK_INTERVAL_MS = 30_000;
 const HISTORY_LENGTH = 90;
 // Virtual interfaces mirror traffic already counted on the physical one.
 const IGNORED_INTERFACE = /^(lo|veth|docker|br-|virbr)/;
+const IGNORED_WINDOWS_INTERFACE =
+  /hyper-v|vethernet|loopback|isatap|teredo|vmware virtual ethernet|virtualbox host-only|wintun|tailscale|wireguard|tap-windows/i;
 // Read-only images (snap packages, CDs) are always full and are not space anyone can run out of.
 const IGNORED_DISK_FS = new Set(["squashfs", "iso9660", "udf", "erofs"]);
 // A stuck macOS tool must not hold up the sample; the previous reading is kept instead.
 const MAC_COMMAND_TIMEOUT_MS = 1500;
 // kern.memorystatus_vm_pressure_level, as defined by the kernel's kVMPressure* constants.
 const MAC_PRESSURE_LEVELS: Record<string, MemoryPressure> = { "1": "normal", "2": "warning", "4": "critical" };
+const DEFAULT_WINDOWS_NET_COUNTERS: readonly [string, string] = [
+  "\\Network Interface(*)\\Bytes Received/sec",
+  "\\Network Interface(*)\\Bytes Sent/sec",
+];
+const TYPEPERF_RESTART_MS = 60_000;
+const PERFLIB_LOOKUP_TIMEOUT_MS = 5000;
+// Perflib counter IDs are fixed across every Windows display language:
+// 510 = Network Interface, 264 = Bytes Received/sec, 506 = Bytes Sent/sec.
+const PERFLIB_LOOKUP_SCRIPT =
+  "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+  "$c=(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Perflib\\CurrentLanguage').Counter; " +
+  "$m=@{}; for($i=0;$i -lt $c.Length-1;$i+=2){ if($c[$i] -in '510','264','506'){ $m[$c[$i]]=$c[$i+1] } }; " +
+  "$m | ConvertTo-Json -Compress";
 
 interface CpuTimes {
   idle: number;
@@ -30,6 +46,34 @@ interface CpuTimes {
 interface NetworkTotals {
   rx: number;
   tx: number;
+}
+
+type NetworkReading =
+  | { kind: "totals"; rx: number; tx: number; at: number }
+  | {
+      kind: "rates";
+      rxBytesPerSec: number;
+      txBytesPerSec: number;
+      rxTotal: number;
+      txTotal: number;
+      at: number;
+    };
+
+interface NetworkSource {
+  read(): NetworkReading | null;
+  stop(): void;
+}
+
+export interface TypeperfColumns {
+  rx: number[];
+  tx: number[];
+}
+
+export interface WindowsNetworkOptions {
+  spawnProcess?: typeof spawn;
+  resolveLocalizedCounters?: () => Promise<readonly [string, string] | null>;
+  sampleIntervalMs?: number;
+  restartMs?: number;
 }
 
 /**
@@ -148,7 +192,7 @@ async function readMacMemory(): Promise<MemoryUsage | null> {
   return memory ? { ...memory, pressure } : null;
 }
 
-function readNetworkTotals(): NetworkTotals | null {
+function readProcNetwork(): NetworkReading | null {
   let raw: string;
   try {
     raw = readFileSync("/proc/net/dev", "utf8");
@@ -164,7 +208,217 @@ function readNetworkTotals(): NetworkTotals | null {
     rx += fields[0] ?? 0;
     tx += fields[8] ?? 0;
   }
-  return { rx, tx };
+  return { kind: "totals", rx, tx, at: Date.now() };
+}
+
+function parseCsvLine(line: string): string[] | null {
+  const trimmed = line.replace(/^\uFEFF/, "").trim();
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) return null;
+  return trimmed.slice(1, -1).split('","');
+}
+
+/**
+ * The CSV header of typeperf: a timestamp column, then one column per interface for bytes received,
+ * then the same interfaces for bytes sent. Virtual/tunnel adapters that mirror physical traffic are
+ * excluded unless they are the only interfaces present (e.g. inside a VM).
+ */
+export function parseTypeperfHeader(line: string): TypeperfColumns | null {
+  const fields = parseCsvLine(line);
+  if (!fields || fields.length < 3 || (fields.length - 1) % 2 !== 0) return null;
+  if (/^\d/.test(fields[0] ?? "") || !fields[1]?.includes("\\")) return null;
+  const half = (fields.length - 1) / 2;
+  const filtered: TypeperfColumns = { rx: [], tx: [] };
+  const all: TypeperfColumns = { rx: [], tx: [] };
+  for (let i = 1; i <= half; i++) {
+    all.rx.push(i);
+    all.tx.push(i + half);
+    if (IGNORED_WINDOWS_INTERFACE.test(fields[i]!)) continue;
+    filtered.rx.push(i);
+    filtered.tx.push(i + half);
+  }
+  return filtered.rx.length > 0 ? filtered : all;
+}
+
+/** Bytes per second summed over the header's columns; typeperf leaves a value blank or -1 when missing. */
+export function parseTypeperfRow(line: string, columns: TypeperfColumns): { rx: number; tx: number } | null {
+  const fields = parseCsvLine(line);
+  if (!fields || !/^\d/.test(fields[0] ?? "")) return null;
+  const sum = (indices: number[]) =>
+    indices.reduce((total, i) => {
+      const value = Number(fields[i]);
+      return Number.isFinite(value) && value > 0 ? total + value : total;
+    }, 0);
+  return { rx: sum(columns.rx), tx: sum(columns.tx) };
+}
+
+/** Parses the JSON map of Perflib counter IDs (510, 264, 506) into localized typeperf paths. */
+export function parsePerflibCounterMap(raw: string): readonly [string, string] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw.trim());
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const map = parsed as Record<string, unknown>;
+    const obj = map["510"];
+    const rx = map["264"];
+    const tx = map["506"];
+    if (typeof obj !== "string" || typeof rx !== "string" || typeof tx !== "string") return null;
+    if (!obj.trim() || !rx.trim() || !tx.trim()) return null;
+    return [`\\${obj}(*)\\${rx}`, `\\${obj}(*)\\${tx}`];
+  } catch {
+    return null;
+  }
+}
+
+async function resolveLocalizedWindowsNetCounters(): Promise<readonly [string, string] | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", PERFLIB_LOOKUP_SCRIPT],
+      { timeout: PERFLIB_LOOKUP_TIMEOUT_MS, windowsHide: true },
+    );
+    return parsePerflibCounterMap(stdout);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Windows: one long-lived typeperf process (~5 MB) prints the byte rate of every network interface
+ * on each sample interval. On non-English Windows where English counter paths are rejected, it
+ * resolves localized counter names once from Perflib\CurrentLanguage and restarts typeperf.
+ */
+export function startWindowsNetwork(options: WindowsNetworkOptions = {}): NetworkSource {
+  const spawnFn = options.spawnProcess ?? spawn;
+  const resolveLocalized = options.resolveLocalizedCounters ?? resolveLocalizedWindowsNetCounters;
+  const sampleIntervalMs = options.sampleIntervalMs ?? SAMPLE_INTERVAL_MS;
+  const restartMs = options.restartMs ?? TYPEPERF_RESTART_MS;
+
+  let latest: {
+    rxBytesPerSec: number;
+    txBytesPerSec: number;
+    rxTotal: number;
+    txTotal: number;
+    at: number;
+  } | null = null;
+  let pendingRxSum = 0;
+  let pendingTxSum = 0;
+  let pendingCount = 0;
+  let child: ChildProcess | null = null;
+  let rl: ReadlineInterface | null = null;
+  let startedAt = 0;
+  let stopped = false;
+  let counters: readonly [string, string] = DEFAULT_WINDOWS_NET_COUNTERS;
+  let triedLocalized = false;
+  let resolvingLocalized = false;
+
+  const resetReading = () => {
+    latest = null;
+    pendingRxSum = 0;
+    pendingTxSum = 0;
+    pendingCount = 0;
+  };
+
+  const launch = (targetCounters: readonly [string, string]) => {
+    startedAt = Date.now();
+    const args = [targetCounters[0], targetCounters[1], "-si", String(sampleIntervalMs / 1000)];
+    const proc = spawnFn("typeperf", args, {
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    child = proc;
+    let columns: TypeperfColumns | null = null;
+    const reader = proc.stdout ? createInterface({ input: proc.stdout }) : null;
+    rl = reader;
+
+    reader?.on("line", (line) => {
+      if (!columns) {
+        columns = parseTypeperfHeader(line);
+        return;
+      }
+      const rates = parseTypeperfRow(line, columns);
+      if (!rates) return;
+      const at = Date.now();
+      const seconds = latest ? Math.max((at - latest.at) / 1000, 0) : sampleIntervalMs / 1000;
+      pendingRxSum += rates.rx;
+      pendingTxSum += rates.tx;
+      pendingCount += 1;
+      latest = {
+        rxBytesPerSec: rates.rx,
+        txBytesPerSec: rates.tx,
+        rxTotal: (latest?.rxTotal ?? 0) + rates.rx * seconds,
+        txTotal: (latest?.txTotal ?? 0) + rates.tx * seconds,
+        at,
+      };
+    });
+
+    const cleanupProc = () => {
+      reader?.close();
+      if (child !== proc) return false;
+      child = null;
+      rl = null;
+      return true;
+    };
+
+    proc.on("error", () => {
+      if (cleanupProc()) resetReading();
+    });
+
+    proc.on("exit", () => {
+      if (!cleanupProc()) return;
+      if (!stopped && !columns && !triedLocalized) {
+        triedLocalized = true;
+        resolvingLocalized = true;
+        void resolveLocalized()
+          .then((localized) => {
+            resolvingLocalized = false;
+            if (
+              !stopped &&
+              localized &&
+              (localized[0] !== counters[0] || localized[1] !== counters[1])
+            ) {
+              counters = localized;
+              launch(counters);
+            } else {
+              resetReading();
+            }
+          })
+          .catch(() => {
+            resolvingLocalized = false;
+            resetReading();
+          });
+        return;
+      }
+      resetReading();
+    });
+  };
+
+  launch(counters);
+
+  return {
+    read() {
+      if (!child && !stopped && !resolvingLocalized && Date.now() - startedAt >= restartMs) {
+        launch(counters);
+      }
+      if (!latest) return null;
+      if (pendingCount > 0) {
+        latest = {
+          ...latest,
+          rxBytesPerSec: pendingRxSum / pendingCount,
+          txBytesPerSec: pendingTxSum / pendingCount,
+        };
+        pendingRxSum = 0;
+        pendingTxSum = 0;
+        pendingCount = 0;
+      }
+      return { kind: "rates", ...latest };
+    },
+    stop() {
+      stopped = true;
+      rl?.close();
+      rl = null;
+      child?.kill();
+      child = null;
+    },
+  };
 }
 
 interface Mount {
@@ -237,10 +491,17 @@ export type HostStats = RpcOutput<typeof hostStatsRpc>;
 export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   const isMac = process.platform === "darwin";
   const history: HostSample[] = [];
+  const network: NetworkSource =
+    process.platform === "win32" ? startWindowsNetwork() : { read: readProcNetwork, stop() {} };
   let previousCpu = readCpuTimes();
-  let previousNet = readNetworkTotals();
-  let previousAt = Date.now();
-  let networkTotals = previousNet;
+  let previousNet = network.read();
+  let rates = { rx: 0, tx: 0 };
+  let networkTotals: NetworkTotals | null =
+    previousNet === null
+      ? null
+      : previousNet.kind === "totals"
+        ? { rx: previousNet.rx, tx: previousNet.tx }
+        : { rx: previousNet.rxTotal, tx: previousNet.txTotal };
   let disks: DiskUsage[] = [];
   let diskRead: Promise<void> | null = null;
   let macMemory: MemoryUsage | null = null;
@@ -262,8 +523,32 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   const tick = () => {
     const now = Date.now();
     const cpu = readCpuTimes();
-    const net = readNetworkTotals();
-    const seconds = Math.max((now - previousAt) / 1000, 0.001);
+    const net = network.read();
+    if (!net) {
+      rates = { rx: 0, tx: 0 };
+      networkTotals = null;
+    } else {
+      switch (net.kind) {
+        case "rates":
+          rates = { rx: net.rxBytesPerSec, tx: net.txBytesPerSec };
+          networkTotals = { rx: net.rxTotal, tx: net.txTotal };
+          break;
+        case "totals":
+          if (previousNet?.kind === "totals" && net.at > previousNet.at) {
+            const seconds = (net.at - previousNet.at) / 1000;
+            rates = {
+              rx: Math.max(net.rx - previousNet.rx, 0) / seconds,
+              tx: Math.max(net.tx - previousNet.tx, 0) / seconds,
+            };
+          }
+          networkTotals = { rx: net.rx, tx: net.tx };
+          break;
+        default: {
+          const _exhaustive: never = net;
+          return _exhaustive;
+        }
+      }
+    }
     const totalDelta = cpu.total - previousCpu.total;
     const idleDelta = cpu.idle - previousCpu.idle;
     if (isMac) void refreshMacMemory();
@@ -273,16 +558,14 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
       at: now,
       cpuPercent: totalDelta > 0 ? (1 - idleDelta / totalDelta) * 100 : 0,
       memoryPercent: (memory.usedBytes / memory.totalBytes) * 100,
-      rxBytesPerSec: net && previousNet ? Math.max(net.rx - previousNet.rx, 0) / seconds : 0,
-      txBytesPerSec: net && previousNet ? Math.max(net.tx - previousNet.tx, 0) / seconds : 0,
+      rxBytesPerSec: rates.rx,
+      txBytesPerSec: rates.tx,
     };
     history.push(sample);
     if (history.length > HISTORY_LENGTH) history.shift();
 
     previousCpu = cpu;
     previousNet = net;
-    previousAt = now;
-    networkTotals = net;
   };
 
   const refreshDisks = () => {
@@ -336,6 +619,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
     stop() {
       clearInterval(timer);
       clearInterval(diskTimer);
+      network.stop();
     },
   };
 }
