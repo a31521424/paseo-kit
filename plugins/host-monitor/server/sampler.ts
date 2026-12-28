@@ -14,8 +14,8 @@ const SAMPLE_INTERVAL_MS = 2000;
 // Disk usage moves slowly; there is no point in asking the kernel every two seconds.
 const DISK_INTERVAL_MS = 30_000;
 const HISTORY_LENGTH = 90;
-// Virtual interfaces mirror traffic already counted on the physical one.
-const IGNORED_INTERFACE = /^(lo|veth|docker|br-|virbr)/;
+// Virtual interfaces and VPN tunnels mirror traffic already counted on the physical one.
+export const IGNORED_INTERFACE = /^(lo|veth|docker|br-|virbr|tailscale|wg|tun|tap|zt)/;
 const IGNORED_WINDOWS_INTERFACE =
   /hyper-v|vethernet|loopback|isatap|teredo|vmware virtual ethernet|virtualbox host-only|wintun|tailscale|wireguard|tap-windows/i;
 // Read-only images (snap packages, CDs) are always full and are not space anyone can run out of.

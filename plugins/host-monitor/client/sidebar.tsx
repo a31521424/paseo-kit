@@ -430,7 +430,7 @@ function HostDetails({ theme }: { theme: PluginTheme }) {
           <PreviewRow
             theme={theme}
             icon="ArrowDown"
-            label="Download"
+            label="Download · to this host"
             value={formatRate(current.rxBytesPerSec)}
             color={theme.colors.accent}
             values={scaleToPeak(history, (s) => s.rxBytesPerSec)}
@@ -438,7 +438,7 @@ function HostDetails({ theme }: { theme: PluginTheme }) {
           <PreviewRow
             theme={theme}
             icon="ArrowUp"
-            label="Upload"
+            label="Upload · from this host"
             value={formatRate(current.txBytesPerSec)}
             color={theme.colors.accent}
             values={scaleToPeak(history, (s) => s.txBytesPerSec)}

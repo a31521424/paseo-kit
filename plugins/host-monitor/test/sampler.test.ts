@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
+  IGNORED_INTERFACE,
   parsePerflibCounterMap,
   parseTypeperfHeader,
   parseTypeperfRow,
@@ -151,4 +152,13 @@ test("startWindowsNetwork falls back to localized Perflib counters when English 
 
   net.stop();
   assert.equal(calls[1]!.proc.killed, true);
+});
+
+test("IGNORED_INTERFACE skips virtual interfaces and tunnels, not physical ones", () => {
+  for (const name of ["lo", "veth1a2b", "docker0", "br-5f43", "virbr0", "tailscale0", "wg0", "tun0", "tap0", "ztabc123"]) {
+    assert.ok(IGNORED_INTERFACE.test(name), name);
+  }
+  for (const name of ["eth0", "enp3s0", "ens18", "wlan0", "wlp2s0", "wwan0", "bond0", "br0"]) {
+    assert.ok(!IGNORED_INTERFACE.test(name), name);
+  }
 });
