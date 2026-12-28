@@ -1,7 +1,7 @@
 import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { CARD_KIND, CARD_MAX_FILES, CARD_VERSION, cardSchema, isPreviewToolName, parseToolInput, type CardData } from "./shared/cards";
-import { AMBIGUOUS_VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, PANEL_IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, joinPath } from "./shared/media";
+import { AMBIGUOUS_VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, PANEL_IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, joinPath, mediaFolderOf } from "./shared/media";
 import { settingsDefinition } from "./shared/settings";
 import { MediaCard } from "./client/card";
 import { MediaFilePanel } from "./client/file-panel";
@@ -91,7 +91,7 @@ export default function contribute(client: PluginClientContext) {
         const files = await picking;
         if (files.length === 0) return;
         openInMediaPanel(workspace.id, null);
-        await uploadFiles(files, joinPath(workspace.directory, folder || "uploads"));
+        await uploadFiles(files, joinPath(mediaFolderOf(workspace) ?? workspace.directory, folder || "uploads"));
       },
     });
   }

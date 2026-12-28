@@ -1,5 +1,6 @@
 import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginButtonRegistration, PluginClientContext, PluginText } from "@getpaseo/plugin/client";
+import { mediaFolderOf } from "../shared/media";
 import { projectSummaryRpc, type ProjectSummary } from "../shared/rpc";
 import { settingsDefinition } from "../shared/settings";
 import { messages } from "./i18n";
@@ -33,7 +34,7 @@ function pillState(summary: ProjectSummary | undefined, enabled: boolean) {
  * opens the media panel. Pills start hidden, so agents in code folders never show one.
  */
 export function contributeMediaPills(client: PluginClientContext): () => void {
-  const agents = new Map<string, { cwd: string; status?: string; pill: PluginButtonRegistration<PluginText> }>();
+  const agents = new Map<string, { cwd: string; workspaceId: string; status?: string; pill: PluginButtonRegistration<PluginText> }>();
   const lifetime = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let freshDirs = new Set<string>();
@@ -44,12 +45,27 @@ export function contributeMediaPills(client: PluginClientContext): () => void {
     return parsed?.success ? parsed.data.composerPill : true;
   };
 
+  /** Media folders by workspace ID. Only folders on the daemon host: the summary scans local paths. */
+  const mediaFolders = async () => {
+    const listed = await client.paseo.workspaces.list({ page: { limit: 200 } }).catch(() => null);
+    const folders = new Map<string, string>();
+    for (const workspace of listed?.entries ?? []) {
+      const folder = mediaFolderOf({ directory: workspace.workspaceDirectory, metadata: (workspace as { metadata?: unknown }).metadata });
+      if (folder?.startsWith("/")) folders.set(workspace.id, folder);
+    }
+    return folders;
+  };
+
   const refresh = async () => {
-    const dirs = [...new Set([...agents.values()].map((agent) => agent.cwd))].slice(0, 200);
-    if (dirs.length === 0 || lifetime.signal.aborted) return;
-    const fresh = freshDirs;
+    if (agents.size === 0 || lifetime.signal.aborted) return;
+    const finished = freshDirs;
     freshDirs = new Set();
     try {
+      const folders = await mediaFolders();
+      // Counts the folder the panel opens with.
+      const dirOf = (agent: { cwd: string; workspaceId: string }) => folders.get(agent.workspaceId) ?? agent.cwd;
+      const dirs = [...new Set([...agents.values()].map(dirOf))].slice(0, 200);
+      const fresh = new Set([...agents.values()].filter((agent) => finished.has(agent.cwd)).map(dirOf));
       const show = await enabled();
       // Folders that just had a turn scan again; the rest may answer from the daemon's cache.
       const [stale, cached] = await Promise.all([
@@ -58,7 +74,7 @@ export function contributeMediaPills(client: PluginClientContext): () => void {
       ]);
       if (lifetime.signal.aborted) return;
       const byDir = new Map([...cached.projects, ...stale.projects].map((summary) => [summary.dir, summary]));
-      for (const agent of agents.values()) agent.pill.update(pillState(byDir.get(agent.cwd), show));
+      for (const agent of agents.values()) agent.pill.update(pillState(byDir.get(dirOf(agent)), show));
     } catch (error) {
       if (!lifetime.signal.aborted) console.warn("[media-studio] Media pill refresh failed", error);
     }
@@ -103,7 +119,7 @@ export function contributeMediaPills(client: PluginClientContext): () => void {
         behavior: { kind: "action", onPress: () => openInMediaPanel(workspaceId, null) },
       },
     });
-    agents.set(agent.id, { cwd: agent.cwd, status: agent.status, pill });
+    agents.set(agent.id, { cwd: agent.cwd, workspaceId, status: agent.status, pill });
     return true;
   };
 

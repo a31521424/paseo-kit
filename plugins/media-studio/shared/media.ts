@@ -79,6 +79,22 @@ export function joinPath(dir: string, name: string): string {
   return dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;
 }
 
+/** An absolute or `~` path, or alias:/path on an SSH host: anything that is not relative to a workspace. */
+const ROOTED_PATH = /^(?:\/|~|[A-Za-z0-9][A-Za-z0-9._-]*:)/;
+
+/**
+ * The folder set in the workspace's `mediaFolder` metadata, resolved against its directory, or null
+ * when it has none. Workspaces that share one checkout use it to each show their own media.
+ * `metadata` is loosely typed because plugin SDK 0.15 snapshots do not declare it.
+ */
+export function mediaFolderOf(workspace: { directory?: string | null; metadata?: unknown }): string | null {
+  const value = (workspace.metadata as { mediaFolder?: unknown } | null | undefined)?.mediaFolder;
+  const folder = typeof value === "string" ? value.trim() : "";
+  if (!folder) return null;
+  if (ROOTED_PATH.test(folder)) return folder;
+  return workspace.directory ? joinPath(workspace.directory, folder) : null;
+}
+
 /** `path` relative to `root` when it is inside it, else `path` unchanged. */
 export function relativeTo(root: string | null | undefined, path: string): string {
   if (!root) return path;
