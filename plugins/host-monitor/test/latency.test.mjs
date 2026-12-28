@@ -14,14 +14,16 @@ function setup() {
   let now = 0;
   let timer;
   let timeoutMs;
+  let settings = { status: "loading" };
   const modules = {
-    "@getpaseo/plugin/client": { useRpc: () => (...args) => ping(...args) },
+    "@getpaseo/plugin/client": { useSettings: () => settings, useRpc: () => (...args) => ping(...args) },
     "@getpaseo/plugin/client/react-native": { Icon: "Icon" },
     "@tanstack/react-query": {
       useQuery: (options) => options,
       useQueryClient: () => ({ getQueryData: () => data }),
     },
     "react-native": { Pressable: "Pressable", Text: "Text", View: "View" },
+    "../shared/settings": {},
     "../shared/stats": {},
     "./sidebar": {},
   };
@@ -46,6 +48,7 @@ function setup() {
   return {
     ...latency,
     ...modules["./stats"],
+    setSettings: (value) => { settings = value; },
     setPing: (fn) => { ping = fn; },
     setNow: (value) => { now = value; },
     expire: () => { assert.equal(timeoutMs, 5000); timer(); },
@@ -53,6 +56,18 @@ function setup() {
     measure: async () => (data = await latency.useLatency().queryFn()),
   };
 }
+
+test("the line appears, and so measures, only when turned on in the settings", async () => {
+  const { settingsDefinition } = await import("../shared/settings.ts");
+  const values = settingsDefinition.schema.parse({});
+  assert.equal(values.showLatency, false);
+  const app = setup();
+  assert.equal(app.LatencyItem({}), null);
+  app.setSettings({ status: "ready", values });
+  assert.equal(app.LatencyItem({}), null);
+  app.setSettings({ status: "ready", values: { showLatency: true } });
+  assert.notEqual(app.LatencyItem({}), null);
+});
 
 test("severity thresholds, formatting and failed sparkline samples", () => {
   const app = setup();

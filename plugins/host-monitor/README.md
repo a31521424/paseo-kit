@@ -1,6 +1,6 @@
 # host-monitor
 
-CPU, memory, disk and network usage of the daemon host in the sidebar footer. A separate Latency line shows round-trip time through Paseo plugin RPC, with recent history and failure details on press.
+CPU, memory, disk and network usage of the daemon host in the sidebar footer. An optional Latency line, off by default, shows round-trip time through Paseo plugin RPC, with recent history and failure details on press.
 
 See [OVERVIEW.md](OVERVIEW.md) for what it shows, how it works and its limits.
 

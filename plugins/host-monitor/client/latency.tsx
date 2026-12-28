@@ -1,8 +1,9 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { useRpc, type PluginPopoverProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, type PluginPopoverProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text, View } from "react-native";
+import { settingsDefinition } from "../shared/settings";
 import { hostPingRpc } from "../shared/stats";
 import { triggerStyle } from "./sidebar";
 import { Sparkline, severityColor, type Severity } from "./stats";
@@ -94,7 +95,13 @@ function scaled(history: readonly (number | null)[]): (number | null)[] {
   return history.map((v) => (v === null ? null : (v / peak) * 100));
 }
 
-export function LatencyItem({ theme, openPopover }: PluginSidebarItemProps) {
+/** Off unless turned on in the plugin settings; while off nothing is measured. */
+export function LatencyItem(props: PluginSidebarItemProps) {
+  const settings = useSettings(settingsDefinition);
+  return settings.status === "ready" && settings.values.showLatency ? <LatencyLine {...props} /> : null;
+}
+
+function LatencyLine({ theme, openPopover }: PluginSidebarItemProps) {
   const { data } = useLatency();
   if (!data) return null;
   const { ms } = data;
