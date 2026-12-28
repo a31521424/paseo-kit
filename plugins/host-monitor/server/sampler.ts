@@ -599,7 +599,8 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
         uptimeSeconds: os.uptime(),
         cpuCount: cpus.length,
         cpuModel: cpus[0]?.model ?? "unknown",
-        loadAverage: [one, five, fifteen],
+        // Node reports zeros on Windows, which would read as an idle host.
+        loadAverage: process.platform === "win32" ? null : [one, five, fifteen],
         memory,
         network: networkTotals
           ? { rxTotalBytes: networkTotals.rx, txTotalBytes: networkTotals.tx }

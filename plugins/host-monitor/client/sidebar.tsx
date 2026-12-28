@@ -404,8 +404,8 @@ function HostDetails({ theme }: { theme: PluginTheme }) {
       <View style={{ gap: 2 }}>
         <Text style={{ color: theme.colors.foreground, fontSize: FONT_SIZE + 1 }}>{data.hostname}</Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE - 1 }}>
-          up {formatUptime(data.uptimeSeconds)} · load{" "}
-          {data.loadAverage.map((n) => n.toFixed(2)).join(" ")}
+          up {formatUptime(data.uptimeSeconds)}
+          {data.loadAverage ? ` · load ${data.loadAverage.map((n) => n.toFixed(2)).join(" ")}` : null}
         </Text>
       </View>
       <PreviewRow
