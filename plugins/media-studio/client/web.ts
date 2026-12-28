@@ -181,6 +181,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** How much of the end to load when the playhead sits on the last frame. */
+const TAIL_SECONDS = 0.5;
+
 /**
  * Plays a daemon file through Media Source Extensions. It keeps `lookahead` seconds buffered past
  * the playhead, reading from one daemon session at a time; a seek outside the buffer closes that
@@ -325,9 +328,11 @@ export class StreamPlayer {
   private plan(): number | null {
     const current = this.initialTime ?? this.video.currentTime;
     const end = this.duration > 0 ? this.duration : Number.POSITIVE_INFINITY;
-    if (current >= end - 0.05) return null;
-    const range = this.bufferedRanges().find(([start, stop]) => current >= start - 0.2 && current < stop - 0.05);
-    const from = range ? range[1] : current;
+    const ranges = this.bufferedRanges();
+    if (current >= end - 0.05 && ranges.some(([start, stop]) => current >= start - 0.2 && stop >= end - 0.25)) return null;
+    const range = ranges.find(([start, stop]) => current >= start - 0.2 && current < stop - 0.05);
+    // A playhead left on the last frame loads from slightly before it, so there is a frame to show.
+    const from = range ? range[1] : Math.min(current, Math.max(0, end - TAIL_SECONDS));
     if (range && (range[1] >= end - 0.25 || range[1] - current >= this.lookahead)) return null;
     if (this.stalledAt !== null && Math.abs(from - this.stalledAt) < 0.1) return null;
     return from;
@@ -473,7 +478,12 @@ export class StreamPlayer {
           this.session = null;
           // A session that ends after delivering media (a bridge stops at the next keyframe) is
           // followed by the next one; only one that ends with nothing at all marks a dead end.
-          if (!this.delivered.has(session) && this.frontier(session) <= before + 0.05) this.stalledAt = from;
+          // So does one near the end that still leaves the same stretch wanted: the picture can stop
+          // before the file's duration does, and opening it again would bring nothing new.
+          const nothing = !this.delivered.has(session) && this.frontier(session) <= before + 0.05;
+          const nearEnd = this.duration > 0 && from >= this.duration - TAIL_SECONDS - 0.05;
+          const next = nearEnd ? this.plan() : null;
+          if (nothing || (next !== null && Math.abs(next - from) < 0.1)) this.stalledAt = from;
         }
         this.failures = 0;
         this.events.onBuffered?.(this.bufferedRanges());
