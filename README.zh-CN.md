@@ -20,7 +20,8 @@
 - 侧边栏底部一行：CPU、内存、磁盘百分比与小进度条，以及共用一个图标的下载 / 上传速度。
 - 超过 70% 变黄，超过 90% 变红；侧边栏较窄时先隐藏网速，再隐藏磁盘。
 - 弹出层展示每项指标约三分钟的历史、每块本地磁盘的用量、运行时间和负载。
-- daemon 每 2 秒采样一次，历史保存在内存中。网速仅支持 Linux。
+- **Host monitor** 页面显示同样的内容；在页面顶部的主机选择器里选主机，侧边栏随之显示该主机。
+- daemon 每 2 秒采样一次，历史保存在内存中。网速支持 Linux 和 Windows。
 
 ### ccusage-stats
 
@@ -76,7 +77,7 @@
 | --- | --- | --- |
 | [Paseo](https://github.com/getpaseo/paseo) daemon 与 app | >= 0.11.1 | 在各 `paseo-plugin.json` 的 `requirements.paseo` 中声明。 |
 | Node.js 与 npm | 建议 Node 22+ | 位于 daemon 主机，用于安装依赖和执行 `ccusage-stats` 的 build 步骤。 |
-| Linux `/proc` | - | `host-monitor` 的网速、可用内存与磁盘列表。其他系统只显示 CPU、内存和根分区。 |
+| Linux `/proc` | - | `host-monitor` 的网速、可用内存与磁盘列表。Windows 也显示网速（通过 `typeperf`），其他系统只显示 CPU、内存和根分区。 |
 | ffmpeg（ffprobe 可选） | 建议 6 及以上 | `media-studio` 需要，位于 daemon 主机，需含 libx264；预览 SSH 主机上的文件时，该主机也需要。 |
 | `ssh` 客户端 | - | 仅 `media-studio` 预览 SSH 主机文件时需要，密钥需免交互登录。 |
 

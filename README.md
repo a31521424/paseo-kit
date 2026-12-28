@@ -23,7 +23,7 @@ complete, self-contained Paseo plugin project.
 - Yellow above 70%, red above 90%; on a narrow sidebar network speed is dropped first, then disk.
 - Popover with about three minutes of history per metric, usage of each local disk, uptime and load average.
 - **Host monitor** screen with the same readout. Its header host picker selects the host the sidebar line shows.
-- Samples every 2 s on the daemon, keeps history in memory. Network speed needs Linux.
+- Samples every 2 s on the daemon, keeps history in memory. Network speed needs Linux or Windows.
 
 ### ccusage-stats
 
@@ -106,7 +106,7 @@ paseo-kit does not vendor any third-party code. Dependencies are declared per pl
 | --- | --- | --- |
 | [Paseo](https://github.com/getpaseo/paseo) daemon and app | >= 0.11.1 | Declared as `requirements.paseo` in each `paseo-plugin.json`. |
 | Node.js and npm | Node 22+ recommended | On the daemon host, for installing dependencies and the `ccusage-stats` build step. |
-| Linux `/proc` | - | `host-monitor` network speed, available memory and the disk list. Other systems show CPU, RAM and the root disk only. |
+| Linux `/proc` | - | `host-monitor` network speed, available memory and the disk list. Windows also shows network speed (through `typeperf`); other systems show CPU, RAM and the root disk only. |
 | ffmpeg (ffprobe optional) | 6 or later recommended | On the daemon host for `media-studio`, with libx264; also on any SSH host whose files it previews. |
 | `ssh` client | - | Only for `media-studio` files on SSH hosts; keys must work without a prompt. |
 
