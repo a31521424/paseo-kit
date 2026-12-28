@@ -326,6 +326,10 @@ export function kindIcon(kind: string): string {
 export function timeAgo(iso: string, locale: string): string {
   const then = Date.parse(iso);
   if (!Number.isFinite(then)) return "";
+  // The JavaScript engine of the native apps may lack RelativeTimeFormat; a date still fits the row.
+  if (typeof Intl === "undefined" || typeof Intl.RelativeTimeFormat !== "function") {
+    return new Date(then).toLocaleDateString(locale);
+  }
   const seconds = Math.round((then - Date.now()) / 1000);
   const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style: "short" });
   const abs = Math.abs(seconds);
