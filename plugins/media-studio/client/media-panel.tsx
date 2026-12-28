@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Image, Pressable, ScrollView, Text, View, type FlatList as NativeFlatList, type TextInput as NativeTextInput } from "react-native";
 import { z } from "zod";
-import { formatBytes, formatDuration, joinPath, mediaKindOf, relativeTo } from "../shared/media";
+import { formatBytes, formatDuration, joinPath, mediaFolderOf, mediaKindOf, relativeTo } from "../shared/media";
 import { listRpc, probeRpc, statusRpc, uploadPendingRpc, type MediaEntry, type PendingUpload } from "../shared/rpc";
 import { settingsDefinition } from "../shared/settings";
 import { messages } from "./i18n";
@@ -123,12 +123,14 @@ function useEntryDuration(entry: MediaEntry, enabled: boolean): string | null {
   return query.data?.duration ? formatDuration(query.data.duration) : null;
 }
 
-/** Where the list comes from: the workspace, a recent folder, or an SSH host. */
+/** Where the list comes from: the workspace or its media folder, a recent folder, or an SSH host. */
 function SourcePicker({
   theme,
   open,
   onOpenChange,
   current,
+  workspaceRoot,
+  mediaFolder,
   recent,
   remoteHosts,
   onChoose,
@@ -137,6 +139,9 @@ function SourcePicker({
   open: boolean;
   onOpenChange(open: boolean): void;
   current: string | null;
+  workspaceRoot: string | null;
+  /** The workspace's own media folder, listed by default in place of the whole workspace. */
+  mediaFolder: string | null;
   recent: readonly string[];
   remoteHosts: readonly string[];
   onChoose(location: string | null): void;
@@ -145,8 +150,9 @@ function SourcePicker({
   const { colors } = theme;
   const [draft, setDraft] = useState("");
   const options: { value: string | null; label: string; icon: string }[] = [
-    { value: null, label: t("panel.workspace"), icon: "FolderGit2" },
-    ...[...new Set([...recent, ...remoteHosts.map((host) => `${host}:~`)])].map((value) => ({
+    ...(mediaFolder ? [{ value: null, label: shortLocation(mediaFolder), icon: "Clapperboard" }] : []),
+    { value: mediaFolder ? workspaceRoot : null, label: t("panel.workspace"), icon: "FolderGit2" },
+    ...[...new Set([...recent.filter((value) => value !== workspaceRoot), ...remoteHosts.map((host) => `${host}:~`)])].map((value) => ({
       value,
       label: value,
       icon: remotePrefix(value) ? "Server" : "Folder",
@@ -328,6 +334,7 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
   const toast = useToast();
   const queryClient = useQueryClient();
   const workspaceRoot = useWorkspace(workspaceId, (workspace) => workspace.directory);
+  const mediaFolder = useWorkspace(workspaceId, mediaFolderOf);
   const settings = useSettings(settingsDefinition);
   const uploadFolder = settings.status === "ready" ? settings.values.uploadFolder : "uploads";
   const [state, setState] = useTabState(tab, tabStateSchema, DEFAULT_STATE);
@@ -364,7 +371,7 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
     // Only a new request moves the selection.
   }, [request?.seq]);
 
-  const base = state.location ?? workspaceRoot ?? null;
+  const base = state.location ?? mediaFolder ?? workspaceRoot ?? null;
   const listing = useQuery({
     queryKey: ["media-studio", "list", base, state.view, state.view === "folder" ? state.dir : null],
     queryFn: () => list({ root: base!, mode: state.view, dir: state.view === "folder" ? state.dir : null, limit: 400 }),
@@ -465,7 +472,7 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
     update({ location, dir: null, recentLocations: recent, view: location ? "folder" : state.view });
   };
 
-  const listRoot = state.location ?? workspaceRoot ?? "";
+  const listRoot = base ?? "";
   const currentDir = listing.data?.dir ?? base ?? "";
   const crumbs = useMemo(() => {
     if (!base || state.view !== "folder") return [];
@@ -483,7 +490,7 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
   const fileEntries = entries.filter((entry) => entry.kind !== "directory");
   const selectedIndex = fileEntries.findIndex((entry) => entry.path === state.selected);
   // Short form for the chip, alias and last folder: the full location is in the picker.
-  const sourceLabel = state.location ? shortLocation(state.location) : t("panel.workspace");
+  const sourceLabel = base && base !== workspaceRoot ? shortLocation(base) : t("panel.workspace");
 
   // Up and Down walk the file list, / focuses the search, while the panel is on screen and
   // nothing else has focus. Space, J, K, L, I and O belong to the player.
@@ -587,7 +594,7 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <Pressable accessibilityRole="button" onPress={() => update({ dir: null })}>
                 <Text style={{ color: crumbs.length ? colors.accent : colors.foreground, fontSize: 12, fontWeight: "500" }}>
-                  {remotePrefix(base) ?? (relativeTo(workspaceRoot, base) === base ? base.split("/").filter(Boolean).at(-1) ?? "/" : t("panel.workspace"))}
+                  {remotePrefix(base) ?? (base === workspaceRoot ? t("panel.workspace") : base.split("/").filter(Boolean).at(-1) ?? "/")}
                 </Text>
               </Pressable>
               {crumbs.map((crumb, index) => (
@@ -713,6 +720,8 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
         open={sourceOpen}
         onOpenChange={setSourceOpen}
         current={state.location}
+        workspaceRoot={workspaceRoot ?? null}
+        mediaFolder={mediaFolder ?? null}
         recent={state.recentLocations}
         remoteHosts={remoteHosts}
         onChoose={(location) => {
