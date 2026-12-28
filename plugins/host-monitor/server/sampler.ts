@@ -6,7 +6,18 @@ import { createInterface, type Interface as ReadlineInterface } from "node:readl
 import { promisify } from "node:util";
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { hostStatsRpc } from "../shared/stats";
-import type { DiskUsage, HostSample, MemoryPressure, MemoryUsage } from "../shared/stats";
+import type { CgroupStatus, DiskUsage, HostSample, MemoryPressure, MemoryUsage } from "../shared/stats";
+import {
+  NO_LIMITS,
+  cgroupCpuPercent,
+  findContainerCgroup,
+  readCgroupCpuPressure,
+  readCgroupCpuUsage,
+  readCgroupLimits,
+  readCgroupMemoryUsed,
+  readContainerUptime,
+  type CgroupLimits,
+} from "./cgroup";
 
 const execFileAsync = promisify(execFile);
 
@@ -488,12 +499,37 @@ async function readDisks(): Promise<DiskUsage[]> {
 
 export type HostStats = RpcOutput<typeof hostStatsRpc>;
 
+interface CgroupCpuReading {
+  dir: string;
+  usageMicros: number;
+}
+
+function readCgroupCpu(limit: CgroupLimits["cpu"]): CgroupCpuReading | null {
+  const usageMicros = limit ? readCgroupCpuUsage(limit.dir) : null;
+  return limit && usageMicros !== null ? { dir: limit.dir, usageMicros } : null;
+}
+
+/** The container's memory against its limit; null without a memory limit. */
+function readContainerMemory(limit: CgroupLimits["memory"]): MemoryUsage | null {
+  const usedBytes = limit ? readCgroupMemoryUsed(limit.dir, limit.limitBytes) : null;
+  if (!limit || usedBytes === null) return null;
+  return { totalBytes: limit.limitBytes, usedBytes, cachedBytes: null, pressure: null };
+}
+
 export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   const isMac = process.platform === "darwin";
   const history: HostSample[] = [];
   const network: NetworkSource =
     process.platform === "win32" ? startWindowsNetwork() : { read: readProcNetwork, stop() {} };
+  // Linux containers on cgroup v2 only. Limits are read on every tick, so a limit changed on a running
+  // container takes effect at once.
+  const cgroup = findContainerCgroup();
+  const hostCpus = os.cpus().length;
+  const readLimits = (): CgroupLimits =>
+    cgroup === null ? NO_LIMITS : readCgroupLimits(cgroup, { cpus: hostCpus, memoryBytes: os.totalmem() });
   let previousCpu = readCpuTimes();
+  let previousCgroupCpu = readCgroupCpu(readLimits().cpu);
+  let previousAt = Date.now();
   let previousNet = network.read();
   let rates = { rx: 0, tx: 0 };
   let networkTotals: NetworkTotals | null =
@@ -507,6 +543,10 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   let macMemory: MemoryUsage | null = null;
   let macMemoryRead: Promise<void> | null = null;
   let memory = readMemory();
+  // The limits behind the latest sample: the CPU limit when usage was measured against it, and
+  // whether the memory figure is the container's.
+  let cpuLimit: CgroupLimits["cpu"] = null;
+  let memoryLimited = false;
 
   // vm_stat runs as a separate process, so each tick uses the reading the previous one started.
   const refreshMacMemory = () => {
@@ -522,7 +562,9 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
 
   const tick = () => {
     const now = Date.now();
+    const limits = readLimits();
     const cpu = readCpuTimes();
+    const cgroupCpu = readCgroupCpu(limits.cpu);
     const net = network.read();
     if (!net) {
       rates = { rx: 0, tx: 0 };
@@ -552,11 +594,24 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
     const totalDelta = cpu.total - previousCpu.total;
     const idleDelta = cpu.idle - previousCpu.idle;
     if (isMac) void refreshMacMemory();
-    memory = macMemory ?? readMemory();
+    const containerMemory = readContainerMemory(limits.memory);
+    memory = macMemory ?? containerMemory ?? readMemory();
+    memoryLimited = containerMemory !== null;
+
+    // With a CPU limit, the container's own CPU time against the cores it may use; the host's
+    // /proc/stat would show every other tenant of the machine.
+    const measuredInCgroup = cgroupCpu !== null && previousCgroupCpu?.dir === cgroupCpu.dir;
+    cpuLimit = measuredInCgroup ? limits.cpu : null;
+    const cpuPercent =
+      measuredInCgroup && limits.cpu
+        ? cgroupCpuPercent(cgroupCpu.usageMicros - previousCgroupCpu!.usageMicros, now - previousAt, limits.cpu.cores)
+        : totalDelta > 0
+          ? (1 - idleDelta / totalDelta) * 100
+          : 0;
 
     const sample: HostSample = {
       at: now,
-      cpuPercent: totalDelta > 0 ? (1 - idleDelta / totalDelta) * 100 : 0,
+      cpuPercent,
       memoryPercent: (memory.usedBytes / memory.totalBytes) * 100,
       rxBytesPerSec: rates.rx,
       txBytesPerSec: rates.tx,
@@ -565,7 +620,9 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
     if (history.length > HISTORY_LENGTH) history.shift();
 
     previousCpu = cpu;
+    previousCgroupCpu = cgroupCpu;
     previousNet = net;
+    previousAt = now;
   };
 
   const refreshDisks = () => {
@@ -593,14 +650,24 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
       const cpus = os.cpus();
       const [one = 0, five = 0, fifteen = 0] = os.loadavg();
       const current = history[history.length - 1];
+      const cgroupStatus: CgroupStatus | null =
+        cpuLimit || memoryLimited
+          ? {
+              cpuLimited: cpuLimit !== null,
+              memoryLimited,
+              cpuPressure: cpuLimit ? readCgroupCpuPressure(cpuLimit.dir) : null,
+            }
+          : null;
       return {
         hostname: os.hostname(),
         platform: `${os.type()} ${os.release()}`,
-        uptimeSeconds: os.uptime(),
-        cpuCount: cpus.length,
+        uptimeSeconds: (cgroupStatus ? readContainerUptime() : null) ?? os.uptime(),
+        // A quota can be a fraction of a core, such as 2.5; 100% CPU is the whole quota.
+        cpuCount: cpuLimit ? Math.round(cpuLimit.cores * 100) / 100 : cpus.length,
         cpuModel: cpus[0]?.model ?? "unknown",
         // Node reports zeros on Windows, which would read as an idle host.
         loadAverage: process.platform === "win32" ? null : [one, five, fifteen],
+        cgroup: cgroupStatus,
         memory,
         network: networkTotals
           ? { rxTotalBytes: networkTotals.rx, txTotalBytes: networkTotals.tx }

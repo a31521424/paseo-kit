@@ -46,3 +46,13 @@ export function formatPercent(percent: number): string {
   if (value < 9.95) return `${value.toFixed(1)}%`;
   return `${Math.round(value)}%`;
 }
+
+/** "1 core", "2.5 cores", "24 cores": a container's CPU limit can be a fraction of a core. */
+export function formatCores(cores: number): string {
+  return `${cores} ${cores === 1 ? "core" : "cores"}`;
+}
+
+/** PSI averages in percent, like the load average's three numbers: "0.0% 1.2% 0.8%". */
+export function formatPressure(averages: readonly number[]): string {
+  return averages.map((value) => `${value.toFixed(1)}%`).join(" ");
+}
