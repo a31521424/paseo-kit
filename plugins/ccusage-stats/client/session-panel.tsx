@@ -590,8 +590,8 @@ function Body({
 }
 
 /** The agent panel the session pill opens. */
-export function SessionUsagePanel({ theme, layout, agentId }: PluginAgentPanelProps) {
-  const { data, error, isPending } = useSessionDetail(agentId);
+export function SessionUsagePanel({ theme, layout, params }: PluginAgentPanelProps) {
+  const { data, error, isPending } = useSessionDetail(params.agentId);
   const [width, setWidth] = useState(0);
   const padding = layout.compact ? 12 : 16;
   return (

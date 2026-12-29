@@ -7,7 +7,7 @@
     "assets/details.png"
   ],
   "requirements": {
-    "paseo": ">=0.11.1"
+    "paseo": ">=0.23.0"
   },
   "build": [
     [
