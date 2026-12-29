@@ -1,0 +1,15 @@
+{
+  "id": "paseo-console",
+  "name": "Console board",
+  "description": "Turns an agent into a project console with a batch board: tasks, priorities, stages, decisions, sub-agent facts and drift, plus notes and explanation requests sent back to the console",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.23.0"
+  },
+  "translations": {
+    "zh-CN": {
+      "name": "控制台看板",
+      "description": "把一个 agent 设为项目控制台，并提供批次看板：任务、优先级、阶段、待决问题、子 agent 实况与不一致提示，可在看板上批注、请求解释并发回控制台"
+    }
+  }
+}
