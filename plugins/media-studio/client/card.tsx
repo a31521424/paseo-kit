@@ -58,7 +58,7 @@ function Tile({ theme, path, cwd, selected, onPress }: { theme: PluginTheme; pat
  * The chat card for media an agent showed with preview_media, or that a turn created. One file
  * opens straight into the inline player; several start as a strip of thumbnails.
  */
-export function MediaCard({ agentId, item, theme, layout }: PluginTimelineItemProps<z.output<typeof cardSchema>>) {
+export function MediaCard({ agentId, item, theme, layout, host, navigation }: PluginTimelineItemProps<z.output<typeof cardSchema>>) {
   const { t } = useTranslation(messages);
   const data = item.data;
   const agentCwd = useAgent(agentId, (agent) => agent.cwd);
@@ -74,7 +74,10 @@ export function MediaCard({ agentId, item, theme, layout }: PluginTimelineItemPr
     data.title?.trim() ||
     (changedOnly ? t("card.turnTitle", { count }) : mixed ? t("card.turnMixed", { count }) : count === 1 ? t("card.title") : t("card.titleMany", { count }));
   const open = (path: string | null) => {
-    if (workspaceId) openInMediaPanel(workspaceId, path);
+    if (!workspaceId) return;
+    openInMediaPanel(workspaceId, path);
+    // The chat can be on another plugin's screen, away from the workspace.
+    navigation?.openWorkspace({ workspaceId, serverId: host.id });
   };
 
   return (

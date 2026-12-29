@@ -85,7 +85,6 @@ const ROOTED_PATH = /^(?:\/|~|[A-Za-z0-9][A-Za-z0-9._-]*:)/;
 /**
  * The folder set in the workspace's `mediaFolder` metadata, resolved against its directory, or null
  * when it has none. Workspaces that share one checkout use it to each show their own media.
- * `metadata` is loosely typed because plugin SDK 0.15 snapshots do not declare it.
  */
 export function mediaFolderOf(workspace: { directory?: string | null; metadata?: unknown }): string | null {
   const value = (workspace.metadata as { mediaFolder?: unknown } | null | undefined)?.mediaFolder;

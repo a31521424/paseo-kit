@@ -2,8 +2,9 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /**
- * Bytes per transfer chunk. Paseo 0.15 plugin RPC carries JSON only, so bytes travel as base64:
- * 4 MB becomes about 5.6 MB per message, which relays, reverse proxies and tunnels accept.
+ * Bytes per download piece, and the most one upload piece may hold. Pieces travel as binary, one
+ * message each. Paseo allows about 100 MB per message; 4 MB stays below the limits of relays,
+ * reverse proxies and tunnels, and keeps a retry after a dropped connection cheap.
  */
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 /** Upload pieces start at multiples of this, so an SSH host can write them with `dd`. */
@@ -19,6 +20,12 @@ const fileRef = {
   path: z.string().min(1),
   cwd: z.string().nullish(),
 };
+
+/**
+ * Bytes cross the wire as binary only when they are the whole input or output. Bulk calls use
+ * this; stills stay base64 inside JSON, because they are small and become data URIs.
+ */
+const bytesSchema = z.instanceof(Uint8Array);
 
 export const mediaKindSchema = z.enum(["video", "audio", "image"]);
 
@@ -149,10 +156,11 @@ export const streamOpenRpc = defineRpc({
   }),
 });
 
+/** The next stretch of a stream; read the output with `decodeStreamPiece`. */
 export const streamReadRpc = defineRpc({
   name: "media.stream.read",
   input: z.object({ sessionId: z.string() }),
-  output: z.object({ base64: z.string(), done: z.boolean() }),
+  output: bytesSchema,
 });
 
 export const streamCloseRpc = defineRpc({
@@ -211,9 +219,10 @@ export const uploadBeginRpc = defineRpc({
   output: z.object({ uploadId: z.string(), received: rangesSchema, receivedBytes: z.number(), resumed: z.boolean() }),
 });
 
+/** One piece of an upload; make the input with `encodeUploadPiece`. */
 export const uploadWriteRpc = defineRpc({
   name: "upload.write",
-  input: z.object({ uploadId: z.string(), offset: z.number().int().nonnegative(), base64: z.string() }),
+  input: bytesSchema,
   output: z.object({ received: z.number() }),
 });
 
@@ -254,10 +263,11 @@ export const downloadOpenRpc = defineRpc({
   output: z.object({ transferId: z.string(), path: z.string(), name: z.string(), size: z.number() }),
 });
 
+/** The file's bytes from `offset`: CHUNK_BYTES of them, fewer at the end of the file. */
 export const downloadReadRpc = defineRpc({
   name: "download.read",
   input: z.object({ transferId: z.string(), offset: z.number().int().nonnegative() }),
-  output: z.object({ base64: z.string() }),
+  output: bytesSchema,
 });
 
 export const downloadCloseRpc = defineRpc({

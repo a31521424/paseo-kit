@@ -1,3 +1,4 @@
+import { encodeUploadPiece } from "../shared/frames";
 import { baseName } from "../shared/media";
 import {
   CHUNK_BYTES,
@@ -13,14 +14,14 @@ import {
   type PendingUpload,
 } from "../shared/rpc";
 import { addTransfer, getPluginClient, notifyUploaded, updateTransfer } from "./state";
-import { SaveCanceledError, base64ToBytes, bytesToBase64, openSaveSink, type WebFile } from "./web";
+import { SaveCanceledError, openSaveSink, type WebFile } from "./web";
 
 /** Pieces in flight per upload; enough to fill a link with a 100 ms round trip. */
 const UPLOAD_PARALLEL = 4;
 /**
- * Upload pieces share the Paseo connection with everything else, so they are kept small: a 1 MB
- * piece is a 1.4 MB message that agent updates can interleave with. Through a Cloudflare tunnel
- * the connection's upstream is the limit, not the piece size or count.
+ * Upload pieces share the Paseo connection with everything else, so they are kept small: agent
+ * updates can go out between 1 MB messages. Through a Cloudflare tunnel the connection's upstream
+ * is the limit, not the piece size or count.
  */
 const UPLOAD_PIECE_BYTES = 1024 * 1024;
 /** Files uploaded at once. */
@@ -106,7 +107,7 @@ async function uploadPass(job: UploadJob, onProgress: () => void): Promise<strin
       try {
         const end = Math.min(file.size, offset + UPLOAD_PIECE_BYTES);
         const bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer());
-        const result = await rpc(uploadWriteRpc, { uploadId: begun.uploadId, offset, base64: bytesToBase64(bytes) });
+        const result = await rpc(uploadWriteRpc, encodeUploadPiece(begun.uploadId, offset, bytes));
         updateTransfer(job.transferId, { done: result.received });
         onProgress();
       } catch (error) {
@@ -331,7 +332,13 @@ export async function downloadFile(path: string, size: number, cwd?: string | nu
   }
   const { rpc } = getPluginClient();
   let canceled = false;
-  let wake: (() => void) | null = null;
+  // Set once the download is over: a second read may still be in flight or waiting to retry.
+  let stopped = false;
+  const waiting = new Set<() => void>();
+  const stop = () => {
+    stopped = true;
+    for (const wake of waiting) wake();
+  };
   let transferId: string | null = null;
   const id = addTransfer({
     kind: "download",
@@ -340,7 +347,7 @@ export async function downloadFile(path: string, size: number, cwd?: string | nu
     total: size,
     cancel: () => {
       canceled = true;
-      wake?.();
+      stop();
       updateTransfer(id, { status: "canceled", cancel: null, retryAt: null });
     },
   });
@@ -355,23 +362,25 @@ export async function downloadFile(path: string, size: number, cwd?: string | nu
       try {
         if (!transferId) await open();
         const piece = await rpc(downloadReadRpc, { transferId: transferId!, offset });
+        if (stopped) throw new Stopped("cancel");
         updateTransfer(id, { status: "running", retryAt: null });
         return piece;
       } catch (error) {
-        if (canceled) throw new Stopped("cancel");
+        if (stopped) throw new Stopped("cancel");
         const text = message(error);
         if (/changed while|not found|Not a file/i.test(text) || attempt >= MAX_ATTEMPTS) throw error;
         if (/expired/i.test(text)) transferId = null;
         const delay = backoff(attempt);
         updateTransfer(id, { status: "retrying", error: text, retryAt: Date.now() + delay });
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, delay);
-          wake = () => {
+          const wake = () => {
             clearTimeout(timer);
+            waiting.delete(wake);
             resolve();
           };
+          const timer = setTimeout(wake, delay);
+          waiting.add(wake);
         });
-        wake = null;
       }
     }
   };
@@ -385,20 +394,21 @@ export async function downloadFile(path: string, size: number, cwd?: string | nu
       const offset = next;
       next += CHUNK_BYTES;
       const following = next < transfer.size ? readPiece(next) : null;
+      // Awaited in the next round, or never when this round fails.
+      following?.catch(() => undefined);
       const piece = await pending;
       if (canceled) {
-        void following?.catch(() => undefined);
         await sink.abort();
         return;
       }
-      const bytes = base64ToBytes(piece.base64);
-      await sink.write(bytes);
-      updateTransfer(id, { done: Math.min(transfer.size, offset + bytes.length) });
+      await sink.write(piece);
+      updateTransfer(id, { done: Math.min(transfer.size, offset + piece.byteLength) });
       pending = following;
     }
     await sink.close();
     updateTransfer(id, { status: "done", done: transfer.size, cancel: null, retryAt: null });
   } catch (error) {
+    stop();
     await sink.abort().catch(() => undefined);
     if (!canceled) updateTransfer(id, { status: "failed", error: message(error), cancel: null, retryAt: null });
   } finally {

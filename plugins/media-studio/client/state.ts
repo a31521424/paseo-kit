@@ -36,14 +36,17 @@ function createStore<T>(initial: T) {
 const openRequests = createStore<ReadonlyMap<string, { path: string; seq: number }>>(new Map());
 let nextSeq = 1;
 
-/** Shows `path` in the Media panel of `workspaceId` and focuses the panel. */
+/**
+ * Shows `path` in the Media panel of `workspaceId` and focuses the panel. It does not change the
+ * screen; a caller that can be somewhere else opens the workspace itself.
+ */
 export function openInMediaPanel(workspaceId: string, path: string | null): void {
   if (path) {
     const next = new Map(openRequests.get());
     next.set(workspaceId, { path, seq: nextSeq++ });
     openRequests.set(next);
   }
-  getPluginClient().openPanel("media", { workspaceId });
+  getPluginClient().workspaceLayout(workspaceId).open({ panelId: "media" });
 }
 
 export function useOpenRequest(workspaceId: string): { path: string; seq: number } | null {

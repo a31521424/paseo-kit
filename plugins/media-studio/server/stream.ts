@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { encodeStreamPiece } from "../shared/frames";
 import { STREAM_READ_BYTES, type Quality } from "../shared/rpc";
 import { lastErrorLine } from "./ffmpeg";
 import { ffmpegOn, type Child, type Located, type MediaHost } from "./hosts";
@@ -437,7 +438,8 @@ export function createStreamer() {
     };
   }
 
-  async function read(id: string): Promise<{ base64: string; done: boolean }> {
+  /** The next stretch of media and whether it was the last, as `decodeStreamPiece` reads it. */
+  async function read(id: string): Promise<Uint8Array> {
     const session = sessions.get(id);
     if (!session) throw new Error("Playback session expired");
     session.lastUsed = Date.now();
@@ -486,7 +488,7 @@ export function createStreamer() {
       sessions.delete(id);
       if (error && taken === 0) throw new Error(error);
     }
-    return { base64: taken > 0 ? Buffer.concat(parts, taken).toString("base64") : "", done };
+    return encodeStreamPiece(parts, done);
   }
 
   function dispose(): void {
