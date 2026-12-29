@@ -1,7 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
-/** Bytes per chunk; base64 keeps each RPC message under 6 MB, small enough for relays and proxies. */
+/** Bytes per chunk, sent as one binary RPC message: small enough for relays and proxies. */
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 /** Largest file the plugin assembles in the browser's memory. */
 export const MAX_FILE_BYTES = 1024 * 1024 * 1024;
@@ -20,10 +20,11 @@ export const openRpc = defineRpc({
   output: z.object({ transferId: z.string(), name: z.string(), size: z.number() }),
 });
 
+/** The bytes from `offset` on, at most CHUNK_BYTES; empty at the end of the file. */
 export const readRpc = defineRpc({
   name: "download.read",
   input: z.object({ transferId: z.string(), offset: z.number().int().nonnegative() }),
-  output: z.object({ base64: z.string(), nextOffset: z.number(), done: z.boolean() }),
+  output: z.instanceof(Uint8Array),
 });
 
 export const closeRpc = defineRpc({

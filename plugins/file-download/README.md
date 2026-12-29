@@ -17,7 +17,7 @@ cd plugins/file-download && npm install
 paseo plugin install "$PWD"
 ```
 
-Requires Paseo 0.19.0 or later with plugins enabled on the daemon.
+Requires Paseo 0.23.0 or later with plugins enabled on the daemon.
 
 ## Develop
 

@@ -1,7 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { useSyncExternalStore } from "react";
 import { closeRpc, hostRpc, openRpc, readRpc } from "../shared/download";
-import { base64ToBytes, saveFile } from "./web";
+import { saveFile } from "./web";
 
 type Rpc = PluginClientContext["rpc"];
 
@@ -86,10 +86,10 @@ export async function downloadFile(rpc: Rpc, workspaceId: string, path: string):
     let offset = 0;
     while (offset < transfer.size) {
       const chunk = await rpc(readRpc, { transferId, offset });
-      parts.push(base64ToBytes(chunk.base64));
-      offset = chunk.nextOffset;
+      if (chunk.byteLength === 0) throw new Error("The download ended early.");
+      parts.push(chunk);
+      offset += chunk.byteLength;
       updateRecord(id, { received: offset });
-      if (chunk.done) break;
     }
     saveFile(parts, transfer.name);
     updateRecord(id, { status: "done", received: transfer.size });
