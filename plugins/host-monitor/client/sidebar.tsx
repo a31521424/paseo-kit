@@ -1,5 +1,10 @@
 import type { PluginTheme, RpcOutput } from "@getpaseo/plugin";
-import type { PluginPopoverProps, PluginScreenProps, PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import {
+  useSettings,
+  type PluginPopoverProps,
+  type PluginScreenProps,
+  type PluginSidebarItemProps,
+} from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/react-native";
 import { useCallback, useState } from "react";
 import {
@@ -10,11 +15,15 @@ import {
   type PressableStateCallbackType,
 } from "react-native";
 import type { hostStatsRpc } from "../shared/stats";
+import { settingsDefinition } from "../shared/settings";
 import { formatBytes, formatCompactRate, formatPercent, formatRate, formatUptime } from "./format";
 import {
   Meter,
   Sparkline,
+  combinedComputePercent,
+  combinedMemoryPercent,
   diskPercent,
+  gpuPercentOf,
   loadColor,
   memoryPercent,
   memorySeverity,
@@ -22,6 +31,7 @@ import {
   scaleToPeak,
   severityColor,
   sumDisks,
+  sumVram,
   useHostStats,
   type Severity,
 } from "./stats";
@@ -40,7 +50,7 @@ const PAIR_SEPARATOR_WIDTH = 8;
 
 type HostStats = RpcOutput<typeof hostStatsRpc>;
 
-type MetricKey = "cpu" | "memory" | "disk" | "network";
+type MetricKey = "cpu" | "memory" | "gpu" | "disk" | "network";
 
 /** Which metrics fit, and whether the percentages get meters. */
 interface LineLayout {
@@ -58,29 +68,93 @@ interface Metric {
   severity?: Severity;
 }
 
-// On a narrow sidebar, network goes first, then disk; CPU and RAM always stay.
-const DROP_ORDER: readonly MetricKey[] = ["network", "disk"];
+// On a narrow sidebar, network goes first, then disk, then GPU; CPU and RAM always stay.
+const DROP_ORDER: readonly MetricKey[] = ["network", "disk", "gpu"];
 
-function metricsOf(stats: HostStats): Metric[] {
-  const { current, memory, network, disks } = stats;
+/** What the sidebar line and the popover show; every metric switch defaults to on. */
+interface DisplayOptions {
+  cpu: boolean;
+  gpu: boolean;
+  memory: boolean;
+  vram: boolean;
+  disk: boolean;
+  network: boolean;
+  combine: boolean;
+}
+
+/** Switches default to on and combine to off; while settings load, nothing is hidden. */
+function useDisplayOptions(): DisplayOptions {
+  const settings = useSettings(settingsDefinition);
+  const values = settings.status === "ready" ? settings.values : null;
+  return {
+    cpu: values?.showCpu ?? true,
+    gpu: values?.showGpu ?? true,
+    memory: values?.showMemory ?? true,
+    vram: values?.showVram ?? true,
+    disk: values?.showDisk ?? true,
+    network: values?.showNetwork ?? true,
+    combine: values?.combineMetrics ?? false,
+  };
+}
+
+function metricsOf(stats: HostStats, vis: DisplayOptions): Metric[] {
+  const { current, memory, network, disks, gpus } = stats;
   const ram = memoryPercent(memory);
-  const metrics: Metric[] = [
-    {
-      key: "cpu",
-      icon: "Cpu",
-      texts: [formatPercent(current.cpuPercent)],
-      percent: current.cpuPercent,
-      severity: percentSeverity(current.cpuPercent),
-    },
-    {
-      key: "memory",
-      icon: "MemoryStick",
-      texts: [formatPercent(ram)],
-      percent: ram,
-      severity: memorySeverity(memory),
-    },
-  ];
-  if (disks.length > 0) {
+  const gpu = gpuPercentOf(gpus);
+  const metrics: Metric[] = [];
+  if (vis.combine && gpu !== null) {
+    // One Compute figure and one Memory figure stand in for the four separate ones; each follows
+    // its primary metric's switch.
+    if (vis.cpu) {
+      const compute = combinedComputePercent(current.cpuPercent, gpu);
+      metrics.push({
+        key: "cpu",
+        icon: "Gauge",
+        texts: [formatPercent(compute)],
+        percent: compute,
+        severity: percentSeverity(compute),
+      });
+    }
+    if (vis.memory) {
+      const combined = combinedMemoryPercent(memory, gpus);
+      metrics.push({
+        key: "memory",
+        icon: "MemoryStick",
+        texts: [formatPercent(combined)],
+        percent: combined,
+        severity: percentSeverity(combined),
+      });
+    }
+  } else {
+    if (vis.cpu) {
+      metrics.push({
+        key: "cpu",
+        icon: "Cpu",
+        texts: [formatPercent(current.cpuPercent)],
+        percent: current.cpuPercent,
+        severity: percentSeverity(current.cpuPercent),
+      });
+    }
+    if (vis.memory) {
+      metrics.push({
+        key: "memory",
+        icon: "MemoryStick",
+        texts: [formatPercent(ram)],
+        percent: ram,
+        severity: memorySeverity(memory),
+      });
+    }
+    if (gpu !== null && vis.gpu) {
+      metrics.push({
+        key: "gpu",
+        icon: "Gauge",
+        texts: [formatPercent(gpu)],
+        percent: gpu,
+        severity: percentSeverity(gpu),
+      });
+    }
+  }
+  if (disks.length > 0 && vis.disk) {
     const { percent } = sumDisks(disks);
     metrics.push({
       key: "disk",
@@ -90,7 +164,7 @@ function metricsOf(stats: HostStats): Metric[] {
       severity: percentSeverity(percent),
     });
   }
-  if (network) {
+  if (network && vis.network) {
     metrics.push({
       key: "network",
       icon: "ArrowDownUp",
@@ -214,15 +288,21 @@ export function triggerStyle(theme: PluginTheme) {
   });
 }
 
-function describe(stats: HostStats): string {
-  const { current, memory, network, disks } = stats;
-  const parts = [
-    `CPU ${formatPercent(current.cpuPercent)}`,
-    `memory ${formatPercent(memoryPercent(memory))}`,
-  ];
+function describe(stats: HostStats, vis: DisplayOptions): string {
+  const { current, memory, network, disks, gpus } = stats;
+  const gpu = gpuPercentOf(gpus);
+  const parts: string[] = [];
+  if (vis.combine && gpu !== null) {
+    if (vis.cpu) parts.push(`compute ${formatPercent(combinedComputePercent(current.cpuPercent, gpu))}`);
+    if (vis.memory) parts.push(`memory ${formatPercent(combinedMemoryPercent(memory, gpus))}`);
+  } else {
+    if (vis.cpu) parts.push(`CPU ${formatPercent(current.cpuPercent)}`);
+    if (vis.memory) parts.push(`memory ${formatPercent(memoryPercent(memory))}`);
+    if (gpu !== null && vis.gpu) parts.push(`GPU ${formatPercent(gpu)}`);
+  }
   if (memory.pressure) parts.push(`memory pressure ${memory.pressure}`);
-  if (disks.length > 0) parts.push(`disk ${formatPercent(sumDisks(disks).percent)}`);
-  if (network) {
+  if (disks.length > 0 && vis.disk) parts.push(`disk ${formatPercent(sumDisks(disks).percent)}`);
+  if (network && vis.network) {
     parts.push(
       `download ${formatRate(current.rxBytesPerSec)}`,
       `upload ${formatRate(current.txBytesPerSec)}`,
@@ -237,6 +317,7 @@ function layoutWidth(event: LayoutChangeEvent): number {
 
 export function HostStatusItem({ theme, openPopover }: PluginSidebarItemProps) {
   const { data } = useHostStats();
+  const vis = useDisplayOptions();
   const [available, setAvailable] = useState<number | null>(null);
   const [measuredSlot, setMeasuredSlot] = useState<number | null>(null);
   const onAvailable = useCallback((e: LayoutChangeEvent) => setAvailable(layoutWidth(e)), []);
@@ -247,14 +328,16 @@ export function HostStatusItem({ theme, openPopover }: PluginSidebarItemProps) {
 
   // Like the built-in usage summary: nothing until there is something to show.
   if (!data) return null;
-  const metrics = metricsOf(data);
+  const metrics = metricsOf(data, vis);
+  // Every metric switched off: no line at all rather than an empty clickable row.
+  if (metrics.length === 0) return null;
   const slotWidth = measuredSlot ?? ESTIMATED_SLOT_WIDTH;
   const layout = chooseLayout(available, metrics, slotWidth);
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={describe(data)}
+      accessibilityLabel={describe(data, vis)}
       onPress={() => openPopover(HostPopover)}
       style={triggerStyle(theme)}
     >
@@ -291,7 +374,8 @@ interface PreviewRowProps {
   label: string;
   value: string;
   color: string;
-  values: readonly number[];
+  /** Null values draw as gaps, like the sparklines they feed. */
+  values: readonly (number | null)[];
   /** A muted line under the label. */
   detail?: string;
 }
@@ -392,11 +476,14 @@ function DiskSection({ theme, disks }: { theme: PluginTheme; disks: HostStats["d
 /** The full readout: the popover and the screen show the same content. */
 function HostDetails({ theme }: { theme: PluginTheme }) {
   const { data } = useHostStats();
+  const vis = useDisplayOptions();
   if (!data) {
     return <Text style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SIZE }}>Loading...</Text>;
   }
 
-  const { current, history, memory, network, disks } = data;
+  const { current, history, memory, network, disks, gpus } = data;
+  const gpu = gpuPercentOf(gpus);
+  const vram = sumVram(gpus);
 
   return (
     <>
@@ -407,24 +494,49 @@ function HostDetails({ theme }: { theme: PluginTheme }) {
           {data.loadAverage ? ` · load ${data.loadAverage.map((n) => n.toFixed(2)).join(" ")}` : null}
         </Text>
       </View>
-      <PreviewRow
-        theme={theme}
-        icon="Cpu"
-        label={`CPU · ${data.cpuCount} cores`}
-        value={formatPercent(current.cpuPercent)}
-        color={loadColor(theme, current.cpuPercent)}
-        values={history.map((s) => s.cpuPercent)}
-      />
-      <PreviewRow
-        theme={theme}
-        icon="MemoryStick"
-        label={`RAM · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
-        value={formatPercent(memoryPercent(memory))}
-        color={severityColor(theme, memorySeverity(memory))}
-        values={history.map((s) => s.memoryPercent)}
-        detail={memoryDetail(memory)}
-      />
-      {network ? (
+      {vis.cpu ? (
+        <PreviewRow
+          theme={theme}
+          icon="Cpu"
+          label={`CPU · ${data.cpuCount} cores`}
+          value={formatPercent(current.cpuPercent)}
+          color={loadColor(theme, current.cpuPercent)}
+          values={history.map((s) => s.cpuPercent)}
+        />
+      ) : null}
+      {gpu !== null && vis.gpu ? (
+        <PreviewRow
+          theme={theme}
+          icon="Gauge"
+          label={`GPU · ${gpus.map((entry) => entry.name).join(", ")}`}
+          value={formatPercent(gpu)}
+          color={loadColor(theme, gpu)}
+          values={history.map((s) => s.gpuPercent)}
+          detail={gpus.length > 1 ? `${gpus.length} GPUs: utilization averaged, VRAM summed` : undefined}
+        />
+      ) : null}
+      {vis.memory ? (
+        <PreviewRow
+          theme={theme}
+          icon="MemoryStick"
+          label={`RAM · ${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
+          value={formatPercent(memoryPercent(memory))}
+          color={severityColor(theme, memorySeverity(memory))}
+          values={history.map((s) => s.memoryPercent)}
+          detail={memoryDetail(memory)}
+        />
+      ) : null}
+      {gpu !== null && vis.vram ? (
+        <PreviewRow
+          theme={theme}
+          icon="MemoryStick"
+          label={`VRAM · ${formatBytes(vram.usedBytes)} / ${formatBytes(vram.totalBytes)}`}
+          value={formatPercent(vram.percent)}
+          color={loadColor(theme, vram.percent)}
+          values={history.map((s) => s.vramPercent)}
+        />
+      ) : null}
+      {network && vis.network ? (
         <>
           <PreviewRow
             theme={theme}
@@ -444,7 +556,7 @@ function HostDetails({ theme }: { theme: PluginTheme }) {
           />
         </>
       ) : null}
-      {disks.length > 0 ? <DiskSection theme={theme} disks={disks} /> : null}
+      {disks.length > 0 && vis.disk ? <DiskSection theme={theme} disks={disks} /> : null}
     </>
   );
 }

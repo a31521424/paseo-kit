@@ -5,9 +5,11 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
   IGNORED_INTERFACE,
+  parseNvidiaSmiLine,
   parsePerflibCounterMap,
   parseTypeperfHeader,
   parseTypeperfRow,
+  startNvidiaSmi,
   startWindowsNetwork,
   type WindowsNetworkOptions,
 } from "../server/sampler";
@@ -161,4 +163,69 @@ test("IGNORED_INTERFACE skips virtual interfaces and tunnels, not physical ones"
   for (const name of ["eth0", "enp3s0", "ens18", "wlan0", "wlp2s0", "wwan0", "bond0", "br0"]) {
     assert.ok(!IGNORED_INTERFACE.test(name), name);
   }
+});
+
+test("parseNvidiaSmiLine reads utilization and MiB VRAM into bytes", () => {
+  const mib = 1024 * 1024;
+  assert.deepEqual(parseNvidiaSmiLine("0, NVIDIA GeForce RTX 5080, 97, 15100, 16303"), {
+    index: 0,
+    name: "NVIDIA GeForce RTX 5080",
+    utilizationPercent: 97,
+    memoryUsedBytes: 15100 * mib,
+    memoryTotalBytes: 16303 * mib,
+  });
+  // Utilization stays within 0-100 even if a driver reports more.
+  assert.equal(parseNvidiaSmiLine("1, L4, 120, 10, 20")?.utilizationPercent, 100);
+});
+
+test("parseNvidiaSmiLine rejects error output and unsupported readings", () => {
+  assert.equal(parseNvidiaSmiLine(""), null);
+  assert.equal(parseNvidiaSmiLine("No devices were found"), null);
+  assert.equal(parseNvidiaSmiLine("0, NVIDIA GeForce RTX 5080, [N/A], 100, 200"), null);
+  assert.equal(parseNvidiaSmiLine("0, Some GPU, 50, 0, 0"), null);
+  assert.equal(parseNvidiaSmiLine("x, Some GPU, 50, 10, 20"), null);
+});
+
+test("startNvidiaSmi tracks each GPU and replaces readings in place", async () => {
+  const { calls, spawnProcess } = createFakeSpawner();
+  const gpus = startNvidiaSmi({ spawnProcess, sampleIntervalMs: 2000 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.command, "nvidia-smi");
+  assert.deepEqual(gpus.read(), []);
+
+  const proc = calls[0]!.proc;
+  proc.stdout.write("0, GPU A, 50, 1000, 2000\n1, GPU B, 25, 500, 4000\n");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const readings = gpus.read();
+  assert.equal(readings.length, 2);
+  assert.equal(readings[0]!.utilizationPercent, 50);
+  assert.equal(readings[1]!.memoryTotalBytes, 4000 * 1024 * 1024);
+
+  // A later line for GPU 0 replaces it in place, without the internal index field.
+  proc.stdout.write("0, GPU A, 60, 1200, 2000\n");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(gpus.read()[0], {
+    name: "GPU A",
+    utilizationPercent: 60,
+    memoryUsedBytes: 1200 * 1024 * 1024,
+    memoryTotalBytes: 2000 * 1024 * 1024,
+  });
+
+  gpus.stop();
+  assert.equal(proc.killed, true);
+});
+
+test("startNvidiaSmi gives up after repeated instant failures", async () => {
+  const { calls, spawnProcess } = createFakeSpawner();
+  const gpus = startNvidiaSmi({ spawnProcess, restartDelayMs: 5 });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    calls[attempt]!.proc.emit("error", new Error("spawn nvidia-smi ENOENT"));
+    calls[attempt]!.proc.emit("exit", 1, null);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  // Three failures with no output: no fourth launch, and no GPU is reported.
+  assert.equal(calls.length, 3);
+  assert.deepEqual(gpus.read(), []);
+  gpus.stop();
 });

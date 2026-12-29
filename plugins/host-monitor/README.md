@@ -1,6 +1,6 @@
 # host-monitor
 
-CPU, memory, disk and network usage of the daemon host in the sidebar footer. An optional Latency line, off by default, shows round-trip time through Paseo plugin RPC, with recent history and failure details on press.
+CPU, GPU, memory, disk and network usage of the daemon host in the sidebar footer. GPU figures come from `nvidia-smi` and appear only when a readable NVIDIA GPU is present. An optional Latency line, off by default, shows round-trip time through Paseo plugin RPC, with recent history and failure details on press. Per-metric switches (CPU, GPU, RAM, VRAM, disk, network speeds; all on by default) hide figures from the sidebar line and the popover. The Combine setting (off by default) merges CPU/GPU and RAM/VRAM into one Compute and one Memory figure in the sidebar line.
 
 See [OVERVIEW.md](OVERVIEW.md) for what it shows, how it works and its limits.
 

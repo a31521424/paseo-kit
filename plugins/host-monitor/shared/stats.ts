@@ -7,6 +7,10 @@ const sampleSchema = z.object({
   memoryPercent: z.number(),
   rxBytesPerSec: z.number(),
   txBytesPerSec: z.number(),
+  /** Average GPU utilization; null when the host has no readable GPU. */
+  gpuPercent: z.number().nullable(),
+  /** Share of total VRAM in use; null when the host has no readable GPU. */
+  vramPercent: z.number().nullable(),
 });
 
 const diskSchema = z.object({
@@ -29,6 +33,13 @@ const memorySchema = z.object({
   pressure: z.enum(["normal", "warning", "critical"]).nullable(),
 });
 
+const gpuSchema = z.object({
+  name: z.string(),
+  utilizationPercent: z.number(),
+  memoryUsedBytes: z.number(),
+  memoryTotalBytes: z.number(),
+});
+
 export const hostStatsRpc = defineRpc({
   name: "host.stats",
   input: z.object({}),
@@ -41,6 +52,8 @@ export const hostStatsRpc = defineRpc({
     /** Null on Windows, which has no load average. */
     loadAverage: z.tuple([z.number(), z.number(), z.number()]).nullable(),
     memory: memorySchema,
+    /** One entry per readable GPU; empty when nvidia-smi is absent or produces nothing. */
+    gpus: z.array(gpuSchema),
     network: z
       .object({ rxTotalBytes: z.number(), txTotalBytes: z.number() })
       .nullable(),
@@ -61,4 +74,5 @@ export const hostPingRpc = defineRpc({
 export type HostSample = z.infer<typeof sampleSchema>;
 export type DiskUsage = z.infer<typeof diskSchema>;
 export type MemoryUsage = z.infer<typeof memorySchema>;
+export type GpuUsage = z.infer<typeof gpuSchema>;
 export type MemoryPressure = NonNullable<MemoryUsage["pressure"]>;
