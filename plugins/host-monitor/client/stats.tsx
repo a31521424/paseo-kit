@@ -5,6 +5,7 @@ import { View, type ViewStyle } from "react-native";
 import {
   hostStatsRpc,
   type DiskUsage,
+  type GpuUsage,
   type HostSample,
   type MemoryPressure,
   type MemoryUsage,
@@ -68,6 +69,40 @@ export function sumDisks(disks: readonly DiskUsage[]) {
     sum.availableBytes += disk.availableBytes;
   }
   return { ...sum, percent: diskPercent(sum) };
+}
+
+/** Average utilization across the GPUs; null when the host has none. */
+export function gpuPercentOf(gpus: readonly GpuUsage[]): number | null {
+  if (gpus.length === 0) return null;
+  let sum = 0;
+  for (const gpu of gpus) sum += gpu.utilizationPercent;
+  return sum / gpus.length;
+}
+
+/** All GPUs' VRAM added together, as one figure for the popover and the combined metric. */
+export function sumVram(gpus: readonly GpuUsage[]) {
+  let usedBytes = 0;
+  let totalBytes = 0;
+  for (const gpu of gpus) {
+    usedBytes += gpu.memoryUsedBytes;
+    totalBytes += gpu.memoryTotalBytes;
+  }
+  return { usedBytes, totalBytes, percent: totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0 };
+}
+
+/** RAM and VRAM added together, as one memory percentage. */
+export function combinedMemoryPercent(
+  memory: Pick<MemoryUsage, "usedBytes" | "totalBytes">,
+  gpus: readonly GpuUsage[],
+): number {
+  const vram = sumVram(gpus);
+  const total = memory.totalBytes + vram.totalBytes;
+  return total > 0 ? ((memory.usedBytes + vram.usedBytes) / total) * 100 : 0;
+}
+
+/** CPU and GPU utilization averaged into one compute percentage. */
+export function combinedComputePercent(cpuPercent: number, gpuPercent: number | null): number {
+  return gpuPercent === null ? cpuPercent : (cpuPercent + gpuPercent) / 2;
 }
 
 export function scaleToPeak(samples: readonly HostSample[], pick: (s: HostSample) => number) {

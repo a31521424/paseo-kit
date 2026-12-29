@@ -30,6 +30,10 @@ const DEFAULT_WINDOWS_NET_COUNTERS: readonly [string, string] = [
 ];
 const TYPEPERF_RESTART_MS = 60_000;
 const PERFLIB_LOOKUP_TIMEOUT_MS = 5000;
+// A process that exits this fast without a line means nvidia-smi is missing or broken.
+const NVIDIA_FAST_FAIL_MS = 3000;
+const NVIDIA_MAX_FAST_FAILURES = 3;
+const NVIDIA_RESTART_DELAY_MS = 2000;
 // Perflib counter IDs are fixed across every Windows display language:
 // 510 = Network Interface, 264 = Bytes Received/sec, 506 = Bytes Sent/sec.
 const PERFLIB_LOOKUP_SCRIPT =
@@ -427,6 +431,169 @@ interface Mount {
   fsType: string;
 }
 
+export interface GpuReading {
+  name: string;
+  utilizationPercent: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+}
+
+interface GpuLine extends GpuReading {
+  index: number;
+}
+
+export interface NvidiaSmiOptions {
+  spawnProcess?: typeof spawn;
+  sampleIntervalMs?: number;
+  restartDelayMs?: number;
+}
+
+export interface GpuSource {
+  read(): GpuReading[];
+  stop(): void;
+}
+
+/**
+ * One nvidia-smi CSV line with nounits: index, name, utilization percent, and used/total VRAM in
+ * MiB. Lines with [N/A] fields, a non-numeric field, or a zero-sized total are not readings.
+ */
+export function parseNvidiaSmiLine(line: string): GpuLine | null {
+  const fields = line.split(",").map((field) => field.trim());
+  if (fields.length < 5) return null;
+  const [index, name, utilization, used, total] = fields;
+  if (!index || !/^\d+$/.test(index) || !name) return null;
+  const util = Number(utilization);
+  const usedMib = Number(used);
+  const totalMib = Number(total);
+  if (
+    !Number.isFinite(util) ||
+    !Number.isFinite(usedMib) ||
+    !Number.isFinite(totalMib) ||
+    totalMib <= 0
+  ) {
+    return null;
+  }
+  const mib = 1024 * 1024;
+  return {
+    index: Number(index),
+    name,
+    utilizationPercent: Math.min(Math.max(util, 0), 100),
+    memoryUsedBytes: Math.max(usedMib, 0) * mib,
+    memoryTotalBytes: totalMib * mib,
+  };
+}
+
+/**
+ * Windows and Linux: one long-lived nvidia-smi process looping over every GPU prints utilization
+ * and VRAM on each sample interval. When the tool is missing or never produces a readable line,
+ * sampling gives up quietly and the host reports no GPU; a healthy process that dies (driver
+ * restart, sleep) comes back after a pause.
+ */
+export function startNvidiaSmi(options: NvidiaSmiOptions = {}): GpuSource {
+  const spawnFn = options.spawnProcess ?? spawn;
+  const sampleIntervalMs = options.sampleIntervalMs ?? SAMPLE_INTERVAL_MS;
+  const restartDelayMs = options.restartDelayMs ?? NVIDIA_RESTART_DELAY_MS;
+
+  const readings = new Map<number, GpuLine>();
+  let child: ChildProcess | null = null;
+  let rl: ReadlineInterface | null = null;
+  let stopped = false;
+  let fastFailures = 0;
+  let produced = false;
+  let startedAt = 0;
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const cleanupProc = (proc: ChildProcess) => {
+    rl?.close();
+    rl = null;
+    if (child !== proc) return false;
+    child = null;
+    return true;
+  };
+
+  const scheduleRestart = () => {
+    if (stopped || restartTimer) return;
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      launch();
+    }, restartDelayMs);
+    restartTimer.unref?.();
+  };
+
+  const giveUp = () => {
+    fastFailures = 0;
+    readings.clear();
+  };
+
+  const launch = () => {
+    startedAt = Date.now();
+    produced = false;
+    const proc = spawnFn(
+      "nvidia-smi",
+      [
+        "--query-gpu=index,name,utilization.gpu,memory.used,memory.total",
+        "--format=csv,noheader,nounits",
+        "-lms",
+        String(sampleIntervalMs),
+      ],
+      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+    );
+    child = proc;
+    const reader = proc.stdout ? createInterface({ input: proc.stdout }) : null;
+    rl = reader;
+
+    reader?.on("line", (line) => {
+      const reading = parseNvidiaSmiLine(line);
+      if (!reading) return;
+      produced = true;
+      fastFailures = 0;
+      readings.set(reading.index, reading);
+    });
+
+    // nvidia-smi is not installed or not runnable here; exit fires after error and returns early.
+    proc.on("error", () => {
+      if (!cleanupProc(proc)) return;
+      fastFailures += 1;
+      if (fastFailures >= NVIDIA_MAX_FAST_FAILURES) giveUp();
+      else if (!stopped) scheduleRestart();
+    });
+
+    proc.on("exit", () => {
+      if (!cleanupProc(proc)) return;
+      if (stopped) return;
+      if (!produced && Date.now() - startedAt < NVIDIA_FAST_FAIL_MS) {
+        fastFailures += 1;
+        if (fastFailures >= NVIDIA_MAX_FAST_FAILURES) giveUp();
+        else if (!stopped) scheduleRestart();
+        return;
+      }
+      if (!stopped) scheduleRestart();
+    });
+  };
+
+  launch();
+
+  return {
+    read() {
+      return [...readings.values()].map((reading) => ({
+        name: reading.name,
+        utilizationPercent: reading.utilizationPercent,
+        memoryUsedBytes: reading.memoryUsedBytes,
+        memoryTotalBytes: reading.memoryTotalBytes,
+      }));
+    },
+    stop() {
+      stopped = true;
+      if (restartTimer) clearTimeout(restartTimer);
+      restartTimer = null;
+      rl?.close();
+      rl = null;
+      child?.kill();
+      child = null;
+    },
+  };
+}
+
 /** /proc/mounts writes spaces and other awkward characters as octal escapes, e.g. "\040". */
 function unescapeMountField(field: string): string {
   return field.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
@@ -493,6 +660,8 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
   const history: HostSample[] = [];
   const network: NetworkSource =
     process.platform === "win32" ? startWindowsNetwork() : { read: readProcNetwork, stop() {} };
+  const gpus: GpuSource = startNvidiaSmi();
+  let latestGpus: GpuReading[] = [];
   let previousCpu = readCpuTimes();
   let previousNet = network.read();
   let rates = { rx: 0, tx: 0 };
@@ -554,12 +723,30 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
     if (isMac) void refreshMacMemory();
     memory = macMemory ?? readMemory();
 
+    latestGpus = gpus.read();
+    let gpuPercent: number | null = null;
+    let vramPercent: number | null = null;
+    if (latestGpus.length > 0) {
+      let utilSum = 0;
+      let vramUsed = 0;
+      let vramTotal = 0;
+      for (const gpu of latestGpus) {
+        utilSum += gpu.utilizationPercent;
+        vramUsed += gpu.memoryUsedBytes;
+        vramTotal += gpu.memoryTotalBytes;
+      }
+      gpuPercent = utilSum / latestGpus.length;
+      vramPercent = vramTotal > 0 ? (vramUsed / vramTotal) * 100 : null;
+    }
+
     const sample: HostSample = {
       at: now,
       cpuPercent: totalDelta > 0 ? (1 - idleDelta / totalDelta) * 100 : 0,
       memoryPercent: (memory.usedBytes / memory.totalBytes) * 100,
       rxBytesPerSec: rates.rx,
       txBytesPerSec: rates.tx,
+      gpuPercent,
+      vramPercent,
     };
     history.push(sample);
     if (history.length > HISTORY_LENGTH) history.shift();
@@ -602,6 +789,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
         // Node reports zeros on Windows, which would read as an idle host.
         loadAverage: process.platform === "win32" ? null : [one, five, fifteen],
         memory,
+        gpus: latestGpus,
         network: networkTotals
           ? { rxTotalBytes: networkTotals.rx, txTotalBytes: networkTotals.tx }
           : null,
@@ -613,6 +801,8 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
           memoryPercent: 0,
           rxBytesPerSec: 0,
           txBytesPerSec: 0,
+          gpuPercent: null,
+          vramPercent: null,
         },
         history: [...history],
       };
@@ -621,6 +811,7 @@ export function startSampler(): { read(): Promise<HostStats>; stop(): void } {
       clearInterval(timer);
       clearInterval(diskTimer);
       network.stop();
+      gpus.stop();
     },
   };
 }
