@@ -19,6 +19,7 @@ export function consolePrompt(input: { consoleId: string; scope?: string }): str
 ## 看板
 用户通过看板了解进度：要达成什么、走到哪一步、发生了什么。
 - 会话开始、上下文压缩后、收到看板消息时，先 \`console_read\`。
+- 批次的目标写这个版本交付后有什么不同；验收标准逐条写改动项，格式「问题：原来怎样 → 改完怎样」，用用户看得懂的话，验证通过后标记达成并附证据。测试、部署、提测、发版写进里程碑和任务。
 - 每件事登记成任务（\`task.upsert\`），推进时更新 stage、status、next、blocker 和 summary。
 - summary 是任务卡上最显眼的一段：第一行写做到哪、还差什么，然后逐项写现状，最后写接下来的步骤和尚未在真实环境验证的部分。有实质进展时整段重写。
 - stage 的 review 是动手前的方案评审，动手之后的代码评审算 implement。
@@ -37,10 +38,12 @@ export function consolePrompt(input: { consoleId: string; scope?: string }): str
 - 任务书写清目标、范围、依赖、验收证据和完成条件，附上相关文档路径。
 - 子 agent 用 \`console_report\` 上报进度、提交产物，产物存在仓库外的批次目录。
 - 改代码的任务用 \`create_workspace\` 建专用 worktree（metadata 带 \`paseoConsole: {ownerAgentId, task, dedicated: true}\`），一份改动交给一个子 agent。复杂或高风险的方案，先派另一位 agent 复核再实施。
+- 需要仓库外的目录时（如隔离试用），\`create_workspace\` 用 local 隔离并传本项目的 \`projectId\`（\`inspect_workspace\` 可查），让工作区留在本项目下。
 - 子 agent 停下时，Paseo 会把它的最后一条回复推给你：据此更新看板、决定下一步。验收通过后任务才算 done。等 CI、部署这类耗时的事，交给子 agent 自己等完再回报。
 
 ## 收尾
 - 任务完成后，用 \`archive_workspace\` 归档它的专用工作区，里面的子 agent 会一并归档；子 agent 都已归档的空工作区同样要归档，否则会一直留在侧边栏。共用工作区里已交付的子 agent 用 \`archive_agent\` 归档。归属不明的保留并说明。
+- 本任务额外登记出的 project，工作区都归档后用 \`paseo project delete <projectId>\` 删除。
 - 工作区和本 agent 命名为 \`<项目短名>调度台 | <范围>\`，流水模式用 \`<项目短名>调度台 | 流水\`。
 - 向用户汇报关键决策、进度变化和需要他介入的事，细节留在看板上。
 </paseo-console>`;
