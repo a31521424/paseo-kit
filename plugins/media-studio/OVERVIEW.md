@@ -20,9 +20,9 @@ Sent notes are kept per file on the daemon host, listed with the player and pinn
 
 ## The Media panel
 
-A workspace panel, also available in the Explorer, lists recent media files under the workspace, newest first, or browses folders; linked files and folders (footage linked in from a shared drive) are included. Upload files from your computer with the Upload button or by dropping them on the panel; they go to the folder you are browsing, or to `uploads` from the Recent view. Uploads resume: when the connection drops or the plugin reloads, an upload waits and continues by itself; after a page reload the panel lists unfinished uploads, and picking or dropping the same file again continues where it stopped. Uploads can be paused, and unfinished ones are kept on the host for three days. Downloads of large files are written to disk as they arrive in Chrome, Edge and the desktop app, and a dropped piece is fetched again. Transfers move in 4 MB pieces over the Paseo connection, so they work through direct connections, reverse proxies and tunnels, with no extra port.
+A workspace panel, also available in the Explorer, lists recent media files under the workspace, newest first, or browses folders; linked files and folders (footage linked in from a shared drive) are included. Upload files from your computer with the Upload button or by dropping them on the panel; they go to the folder you are browsing, or to `uploads` from the Recent view. Uploads resume: when the connection drops or the plugin reloads, an upload waits and continues by itself; after a page reload the panel lists unfinished uploads, and picking or dropping the same file again continues where it stopped. Uploads can be paused, and unfinished ones are kept on the host for three days. Downloads of large files are written to disk as they arrive in Chrome, Edge and the desktop app, and a dropped piece is fetched again. Transfers move as binary pieces of 1 MB (uploads) and 4 MB (downloads) over the Paseo connection, so they work through direct connections, reverse proxies and tunnels, with no extra port.
 
-When several workspaces share one checkout, give each its own media folder: set the workspace metadata key `mediaFolder` to a path relative to the workspace (or an absolute path), for example by asking an agent to call Paseo's `update_workspace` tool with `{"mediaFolder": "output/teaser"}`. The panel, the composer pill and uploads then use that folder, and the location bar still offers the whole workspace. Needs Paseo 0.19 or later; earlier versions show the whole workspace as before.
+When several workspaces share one checkout, give each its own media folder: set the workspace metadata key `mediaFolder` to a path relative to the workspace (or an absolute path), for example by asking an agent to call Paseo's `update_workspace` tool with `{"mediaFolder": "output/teaser"}`. The panel, the composer pill and uploads then use that folder, and the location bar still offers the whole workspace.
 
 Video, audio and images that Paseo's own image viewer does not open (TIFF, EXR, DPX, HEIC and others) also open in the file tab from the Explorer. Type `/media path` in the composer to show a file in the panel.
 
@@ -34,6 +34,7 @@ The SSH key must work without a password prompt. All commands for a host share o
 
 ## Setup and limits
 
+- Only the Owner of a Paseo host can use the plugin, because it reads and writes any file the daemon user can, on that machine and on its SSH hosts.
 - Needs ffmpeg on the daemon host (and on any SSH host whose files you preview), with libx264 for converting. ffprobe is used when present. Set paths in the plugin settings if ffmpeg is not on PATH.
 - Playback needs the desktop app or a browser. On the iOS and Android apps you can scrub frames, read the timeline and send notes, but not play.
 - Uploads need the desktop app or a browser.

@@ -4,6 +4,7 @@ import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/cli
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
+import { decodeStreamPiece } from "../shared/frames";
 import { formatBytes, formatDuration, formatFps, formatTimecode, formatTimecodeShort, parseTimecode, relativeTo, snapToFrame } from "../shared/media";
 import { imageRpc, loudnessRpc, streamCloseRpc, streamOpenRpc, streamReadRpc, type MediaInfo, type Quality, type ReviewNote } from "../shared/rpc";
 import { settingsDefinition } from "../shared/settings";
@@ -18,7 +19,6 @@ import { Badge, Group, IconButton, Kbd, Message, NO_OUTLINE, TextToggle } from "
 import {
   StreamPlayer,
   VideoSurface,
-  base64ToBytes,
   focusIsFree,
   isShown,
   isWeb,
@@ -466,10 +466,7 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
       video,
       {
         open: (start) => streamOpen({ path: info.path, start, quality: activeQuality, h264: supportsH264() }),
-        read: async (sessionId) => {
-          const result = await streamRead({ sessionId });
-          return { bytes: result.base64 ? base64ToBytes(result.base64) : new Uint8Array(0), done: result.done };
-        },
+        read: async (sessionId) => decodeStreamPiece(await streamRead({ sessionId })),
         close: (sessionId) => void streamClose({ sessionId }).catch(() => undefined),
       },
       duration,

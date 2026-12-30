@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CHUNK_BYTES, UPLOAD_ALIGN_BYTES, type ByteRange, type PendingUpload } from "../shared/rpc";
+import { UPLOAD_ID_LENGTH, type UploadPiece } from "../shared/frames";
 import { safeFileName, uniquePath } from "./files";
 import { locate, refOf, type Located, type MediaHost } from "./hosts";
 import { statLocated } from "./probe";
@@ -93,7 +94,7 @@ function uploadIdFor(dir: string, name: string, size: number, lastModified: numb
   return createHash("sha1")
     .update([dir, name, size, lastModified ?? ""].join("\u0000"))
     .digest("hex")
-    .slice(0, 24);
+    .slice(0, UPLOAD_ID_LENGTH);
 }
 
 function partName(name: string, uploadId: string): string {
@@ -218,10 +219,10 @@ export function createTransfers() {
     return { uploadId, received, receivedBytes: coveredBytes(received), resumed };
   }
 
-  async function write(input: { uploadId: string; offset: number; base64: string }): Promise<{ received: number }> {
+  async function write(input: UploadPiece): Promise<{ received: number }> {
     const upload = await activate(input.uploadId);
     upload.lastUsed = Date.now();
-    const data = Buffer.from(input.base64, "base64");
+    const data = input.bytes;
     if (data.length > CHUNK_BYTES) throw new Error("Upload piece is too large");
     if (input.offset % UPLOAD_ALIGN_BYTES !== 0) throw new Error("Upload pieces must start at multiples of 256 KB");
     if (input.offset + data.length > upload.record.size) throw new Error("Upload piece goes past the end of the file");
@@ -321,14 +322,14 @@ export function createTransfers() {
     return { transferId, path: location.ref, name: path.basename(location.path), size: stats.size };
   }
 
-  async function readDownload(input: { transferId: string; offset: number }): Promise<{ base64: string }> {
+  async function readDownload(input: { transferId: string; offset: number }): Promise<Uint8Array> {
     const download = downloads.get(input.transferId);
     if (!download) throw new Error("This download expired. Start it again.");
     download.lastUsed = Date.now();
     const length = Math.max(0, Math.min(CHUNK_BYTES, download.size - input.offset));
     const data = await download.location.host.readRange(download.location.path, input.offset, length);
     if (data.length < length) throw new Error("The file changed while it was being downloaded.");
-    return { base64: data.toString("base64") };
+    return data;
   }
 
   async function dispose(): Promise<void> {

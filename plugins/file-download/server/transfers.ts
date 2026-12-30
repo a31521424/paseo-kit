@@ -15,7 +15,7 @@ interface Transfer {
 
 export interface TransferStore {
   open(filePath: string): Promise<{ transferId: string; name: string; size: number }>;
-  read(transferId: string, offset: number): Promise<{ base64: string; nextOffset: number; done: boolean }>;
+  read(transferId: string, offset: number): Promise<Uint8Array>;
   close(transferId: string): void;
   dispose(): void;
 }
@@ -60,8 +60,7 @@ export function createTransferStore(): TransferStore {
         await handle.close();
       }
       if (bytesRead < length) throw new Error("The file changed while it was being downloaded.");
-      const nextOffset = offset + length;
-      return { base64: buffer.toString("base64"), nextOffset, done: nextOffset >= transfer.size };
+      return buffer;
     },
 
     close(transferId) {

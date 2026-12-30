@@ -23,3 +23,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Working plans stay on this machine: they name private hosts and projects
+/docs/plans/

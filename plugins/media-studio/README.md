@@ -19,7 +19,7 @@ cd plugins/media-studio && npm install
 paseo plugin install "$PWD"
 ```
 
-Requires Paseo 0.15.3 or later (daemon and app) with plugins enabled, and ffmpeg on the daemon host.
+Requires Paseo 0.23.0 or later (daemon and app) with plugins enabled, and ffmpeg on the daemon host.
 
 ## How it works
 
@@ -34,14 +34,17 @@ Requires Paseo 0.15.3 or later (daemon and app) with plugins enabled, and ffmpeg
 | Media folder | `mediaFolderOf` in `shared/media.ts`: workspace metadata `mediaFolder` replaces the workspace directory as the default root of the panel, the pill count and uploads. |
 | `.ts` and `.mts` | Also TypeScript. The file panel does not claim them; scans and folder lists keep one only when its first bytes are a transport stream (`dropSourceCode` in `server/files.ts`). |
 
-Paseo 0.15 plugin RPC carries JSON only, so bytes travel as base64. Paseo 0.16 adds binary RPC and
-subscriptions, which would remove that overhead and the polling reads; the transport is kept behind
-`StreamSource` and the transfer functions so it can move over later.
+Upload pieces, download pieces and playback reads are binary RPC values. Paseo sends a value as
+binary only when all of it is one `Uint8Array`, so an upload piece starts with a 20-byte header
+(upload ID and offset) and a playback read with one flag byte (whether the stream ended); both are in
+`shared/frames.ts`. Stills stay base64 in JSON: they are small and become data URIs. Playback polls
+with long reads, behind `StreamSource`.
 
 ## Develop
 
 ```bash
 npm run typecheck
+npm test    # local and pretend-SSH transfers, frames, and playback when ffmpeg is installed
 paseo plugin reload media-studio
 paseo plugin logs media-studio
 ```

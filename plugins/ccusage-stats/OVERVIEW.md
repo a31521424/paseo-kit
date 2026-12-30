@@ -33,6 +33,6 @@ The daemon runs ccusage once for all views and caches the result for a minute. W
 
 ## Setup and limits
 
-ccusage is bundled with the plugin, so nothing needs to be on the daemon's `PATH`. The bundled build covers macOS, Linux and Windows on x64 and arm64; elsewhere a `ccusage` on the daemon's `PATH` is used. Requires Paseo 0.11.1 or later.
+ccusage is bundled with the plugin, so nothing needs to be on the daemon's `PATH`. The bundled build covers macOS, Linux and Windows on x64 and arm64; elsewhere a `ccusage` on the daemon's `PATH` is used. Requires Paseo 0.23.0 or later. On a host shared with collaborators, only its owner can use the plugin.
 
 Days and weeks use the daemon's timezone, and weeks start on Monday. Costs come from the pricing table built into ccusage (`--offline`), so nothing is fetched from the network. They are estimates of API list prices, not what a subscription plan bills. Only usage written to logs on the daemon's machine is counted; agents on other machines and logs that an agent has deleted or rotated are not. The plugin reads local log files and sends nothing off the host. The optional Claude plan limits are read by Claude Code itself, as described above.

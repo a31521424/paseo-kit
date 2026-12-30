@@ -31,6 +31,7 @@ const memorySchema = z.object({
 
 export const hostStatsRpc = defineRpc({
   name: "host.stats",
+  permissions: ["daemon.read"],
   input: z.object({}),
   output: z.object({
     hostname: z.string(),
@@ -54,6 +55,7 @@ export const hostStatsRpc = defineRpc({
 /** Answers at once; the app times the plugin RPC round trip to this host. */
 export const hostPingRpc = defineRpc({
   name: "host.ping",
+  permissions: ["daemon.read"],
   input: z.object({}),
   output: z.object({}),
 });

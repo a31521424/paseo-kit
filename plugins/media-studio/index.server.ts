@@ -32,6 +32,7 @@ import {
   uploadWriteRpc,
   waveformRpc,
 } from "./shared/rpc";
+import { decodeUploadPiece } from "./shared/frames";
 import { projectSummaries } from "./server/project";
 import { DEFAULT_SETTINGS, settingsDefinition, type MediaStudioSettings } from "./shared/settings";
 import { registerAgentFeatures } from "./server/agent";
@@ -158,7 +159,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(uploadBeginRpc, async ({ dir, name, size, lastModified }) => transfers.begin(await locate(dir), { name, size, lastModified }));
   server.handle(uploadPendingRpc, async ({ root }) => ({ uploads: await transfers.pending(root ? (await locate(root)).ref : null) }));
-  server.handle(uploadWriteRpc, (input) => transfers.write(input));
+  server.handle(uploadWriteRpc, (frame) => transfers.write(decodeUploadPiece(frame)));
   server.handle(uploadFinishRpc, (input) => transfers.finish(input));
   server.handle(uploadAbortRpc, async ({ uploadId }) => {
     await transfers.abort(uploadId);

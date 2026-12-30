@@ -88,7 +88,9 @@ export function contributeSessionPills(client: PluginClientContext): () => void 
           visible: false,
           behavior: {
             kind: "action",
-            onPress: () => client.openPanel(SESSION_PANEL_ID, { workspaceId, agentId: agent.id }),
+            onPress: () => {
+              client.workspaceLayout(workspaceId).open({ panelId: SESSION_PANEL_ID, params: { agentId: agent.id } });
+            },
           },
         },
       }),

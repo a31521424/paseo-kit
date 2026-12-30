@@ -50,7 +50,7 @@ export function contributeMediaPills(client: PluginClientContext): () => void {
     const listed = await client.paseo.workspaces.list({ page: { limit: 200 } }).catch(() => null);
     const folders = new Map<string, string>();
     for (const workspace of listed?.entries ?? []) {
-      const folder = mediaFolderOf({ directory: workspace.workspaceDirectory, metadata: (workspace as { metadata?: unknown }).metadata });
+      const folder = mediaFolderOf({ directory: workspace.workspaceDirectory, metadata: workspace.metadata });
       if (folder?.startsWith("/")) folders.set(workspace.id, folder);
     }
     return folders;

@@ -36,7 +36,6 @@ export default function contribute(client: PluginClientContext) {
     id: "downloads",
     title: "Downloads",
     icon: "FolderDown",
-    context: "workspace",
     locations: ["workspace", "explorer"],
     Component: createHistoryPanel(client.rpc),
   });

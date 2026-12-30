@@ -18,11 +18,10 @@ export default function contribute(client: PluginClientContext) {
     icon: "Coins",
     Component: SettingsScreen,
   });
-  client.addWorkspacePanel({
+  client.addAgentPanel({
     id: SESSION_PANEL_ID,
     title: "Session usage",
     icon: "Coins",
-    context: "agent",
     locations: ["workspace", "explorer"],
     Component: SessionUsagePanel,
   });
@@ -32,8 +31,8 @@ export default function contribute(client: PluginClientContext) {
     icon: "Coins",
     keywords: ["ccusage", "tokens", "cost", "session", "subagents"],
     context: "agent",
-    onSelect({ openPanel }) {
-      openPanel(SESSION_PANEL_ID);
+    onSelect({ workspaceLayout, agent }) {
+      workspaceLayout.open({ panelId: SESSION_PANEL_ID, params: { agentId: agent.id } });
     },
   });
   client.addCommandCenterItem({

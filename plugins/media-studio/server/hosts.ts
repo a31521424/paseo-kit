@@ -48,7 +48,7 @@ export interface MediaHost {
   stat(file: string): Promise<FileStat | null>;
   readRange(file: string, offset: number, length: number): Promise<Buffer>;
   /** Writes `data` at `offset`. Remote hosts need offsets that are multiples of `data.length` or of 4 MB. */
-  writeAt(file: string, offset: number, data: Buffer): Promise<void>;
+  writeAt(file: string, offset: number, data: Uint8Array): Promise<void>;
   createEmpty(file: string): Promise<void>;
   mkdirp(dir: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
@@ -308,12 +308,15 @@ class SshConnectionError extends Error {}
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class RemoteHost implements MediaHost {
+  readonly id: string;
   readonly remote = true;
   private toolsPromise: Promise<Tools> | null = null;
   private homePromise: Promise<string> | null = null;
   private master: { ready: Promise<void>; child: ChildProcess | null } | null = null;
 
-  constructor(readonly id: string) {}
+  constructor(id: string) {
+    this.id = id;
+  }
 
   forgetTools(): void {
     this.toolsPromise = null;
@@ -459,7 +462,7 @@ class RemoteHost implements MediaHost {
     });
   }
 
-  private script(script: string, args: string[], options: { timeoutMs?: number; maxBytes?: number; input?: Buffer } = {}): Promise<RunResult> {
+  private script(script: string, args: string[], options: { timeoutMs?: number; maxBytes?: number; input?: Uint8Array } = {}): Promise<RunResult> {
     return this.withConnection(() => {
       const child = this.exec(this.shell(script, args), options.input ? "pipe" : "ignore");
       const result = this.collect(child, options.timeoutMs ?? 30_000, options.maxBytes ?? 64 * 1024 * 1024);
@@ -471,7 +474,7 @@ class RemoteHost implements MediaHost {
     });
   }
 
-  private async check(script: string, args: string[], what: string, input?: Buffer): Promise<RunResult> {
+  private async check(script: string, args: string[], what: string, input?: Uint8Array): Promise<RunResult> {
     const result = await this.script(script, args, { input, timeoutMs: input ? 120_000 : 30_000 });
     if (result.code !== 0) throw new Error(`${this.id}: ${what} failed: ${result.stderr.trim().split("\n").at(-1) ?? `exit ${result.code}`}`);
     return result;
@@ -542,7 +545,7 @@ class RemoteHost implements MediaHost {
     return result.stdout;
   }
 
-  async writeAt(file: string, offset: number, data: Buffer): Promise<void> {
+  async writeAt(file: string, offset: number, data: Uint8Array): Promise<void> {
     // dd counts `seek` in blocks, so the block is the largest power of two up to 4 MB that divides
     // the offset; upload pieces start at multiples of 256 KB.
     let block = 4 * 1024 * 1024;

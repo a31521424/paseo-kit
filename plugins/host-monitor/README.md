@@ -17,7 +17,7 @@ cd plugins/host-monitor && npm install
 paseo plugin install "$PWD"
 ```
 
-Requires Paseo 0.11.1 or later with plugins enabled on the daemon.
+Requires Paseo 0.23.0 or later with plugins enabled on the daemon.
 
 ## Develop
 

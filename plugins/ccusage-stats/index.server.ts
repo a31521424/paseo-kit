@@ -42,7 +42,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   // A finished turn has written new usage to the agent's logs.
-  server.on("agent.turn_ended", (event) => {
+  server.addHook("agent.turn.after", async (event) => {
     matcher.forget(event.agent.id);
     cache.invalidate();
   });
