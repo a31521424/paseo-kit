@@ -46,3 +46,36 @@ export function formatPercent(percent: number): string {
   if (value < 9.95) return `${value.toFixed(1)}%`;
   return `${Math.round(value)}%`;
 }
+
+/** "1 core", "2.5 cores", "24 cores": a container's CPU limit can be a fraction of a core. */
+export function formatCores(cores: number): string {
+  return `${cores} ${cores === 1 ? "core" : "cores"}`;
+}
+
+/**
+ * A disk mounted in several places: "/data", "/data, /srv/app", "/data, /srv/app +2". Two paths
+ * fit a popover row; the count says how many more there are.
+ */
+export function formatMounts(mounts: readonly string[]): string {
+  const [first = "", second] = mounts;
+  if (second === undefined) return first;
+  const more = mounts.length - 2;
+  return `${first}, ${second}${more > 0 ? ` +${more}` : ""}`;
+}
+
+/** A disk row's label: a listed device's name first, then where it is mounted. */
+export function formatDiskLabel(disk: { name?: string; mount: string; mounts?: readonly string[] }): string {
+  const mounts = formatMounts(disk.mounts ?? [disk.mount]);
+  if (!disk.name) return mounts;
+  return mounts ? `${disk.name} · ${mounts}` : disk.name;
+}
+
+/** PSI averages in percent, like the load average's three numbers: "0.0% 1.2% 0.8%". */
+export function formatPressure(averages: readonly number[]): string {
+  return averages.map((value) => `${value.toFixed(1)}%`).join(" ");
+}
+
+/** The three load averages: "0.52 0.48 0.50". */
+export function formatLoad(load: readonly number[]): string {
+  return load.map((value) => value.toFixed(2)).join(" ");
+}

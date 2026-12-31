@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
   IGNORED_INTERFACE,
+  cpuTimesPercent,
   parsePerflibCounterMap,
   parseTypeperfHeader,
   parseTypeperfRow,
@@ -161,4 +162,12 @@ test("IGNORED_INTERFACE skips virtual interfaces and tunnels, not physical ones"
   for (const name of ["eth0", "enp3s0", "ens18", "wlan0", "wlp2s0", "wwan0", "bond0", "br0"]) {
     assert.ok(!IGNORED_INTERFACE.test(name), name);
   }
+});
+
+test("host CPU percent is the busy share of CPU time between two readings", () => {
+  assert.equal(cpuTimesPercent({ idle: 100, total: 200 }, { idle: 175, total: 300 }), 25);
+  assert.equal(cpuTimesPercent({ idle: 100, total: 200 }, { idle: 100, total: 300 }), 100);
+  // No time passed, or the counters went back.
+  assert.equal(cpuTimesPercent({ idle: 100, total: 200 }, { idle: 100, total: 200 }), 0);
+  assert.equal(cpuTimesPercent({ idle: 100, total: 200 }, { idle: 150, total: 150 }), 0);
 });
