@@ -2,9 +2,10 @@ import { useRpc, useSettings, useTranslation, type PluginSurfaceProps } from "@g
 import { SettingsAction, SettingsCard, SettingsInput, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { hostCheckRpc, statusRpc } from "../shared/rpc";
 import { settingsDefinition, type MediaStudioSettings } from "../shared/settings";
+import { canSaveToDevice, folderLabel, pickSaveFolder, saveFolder } from "./device";
 import { messages } from "./i18n";
 
 type TextKey = "ffmpegPath" | "ffprobePath" | "uploadFolder" | "framesFolder" | "agentToolProviders" | "remoteHosts" | "remoteFfmpeg";
@@ -17,6 +18,7 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
   const tools = useQuery({ queryKey: ["media-studio", "status"], queryFn: () => status({}) });
   const [drafts, setDrafts] = useState<Partial<Record<TextKey, string>>>({});
   const [checks, setChecks] = useState<Record<string, string>>({});
+  const [folder, setFolder] = useState(saveFolder);
   const { colors } = theme;
 
   if (settings.status !== "ready") {
@@ -91,6 +93,15 @@ export function SettingsScreen({ theme }: PluginSurfaceProps) {
 
       <SettingsSection title={t("settings.pathsTitle")}>
         <SettingsCard>
+          {Platform.OS === "android" && canSaveToDevice() ? (
+            <SettingsAction
+              label={t("settings.saveFolder")}
+              hint={t("settings.saveFolderHint", { folder: folder ? folderLabel(folder) : t("settings.saveFolderNone") })}
+              actionLabel={t("settings.saveFolderChange")}
+              // Rejects when no folder was picked; the current one stays.
+              onPress={() => void pickSaveFolder().then(setFolder, () => undefined)}
+            />
+          ) : null}
           {textRow("uploadFolder", t("settings.uploadFolder"), t("settings.uploadFolderHint"), "uploads")}
           {textRow("framesFolder", t("settings.framesFolder"), t("settings.framesFolderHint"), ".media-studio/frames")}
           {textRow("remoteHosts", t("settings.remoteHosts"), t("settings.remoteHostsHint", { aliases: (tools.data?.sshAliases ?? []).join(", ") || "-" }), "*")}

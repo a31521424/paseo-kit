@@ -3,28 +3,29 @@ import { useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { decodeStreamPiece } from "../shared/frames";
 import { formatBytes, formatDuration, formatFps, formatTimecode, formatTimecodeShort, parseTimecode, relativeTo, snapToFrame } from "../shared/media";
 import { imageRpc, loudnessRpc, streamCloseRpc, streamOpenRpc, streamReadRpc, type MediaInfo, type Quality, type ReviewNote } from "../shared/rpc";
 import { settingsDefinition } from "../shared/settings";
 import { messages } from "./i18n";
 import { markResumeOnReturn, rememberPlayback, rememberedPlayback, takeResumeOnReturn } from "./playback";
+import { Fullscreen } from "./fullscreen";
 import { useFileVersion, useFilmstrip, useFrame, useProbe, useWaveform } from "./queries";
 import { NotesList, useNotes } from "./notes";
 import { ReviewBox } from "./review";
 import { Timeline } from "./timeline";
-import { downloadFile } from "./transfers";
+import { FileDownloads } from "./transfer-row";
+import { canDownload, downloadFile } from "./transfers";
 import { Badge, Group, IconButton, Kbd, Message, NO_OUTLINE, TextToggle } from "./ui";
+import { VideoSurface, canPlay } from "./video-surface";
 import {
   StreamPlayer,
-  VideoSurface,
   focusIsFree,
   isShown,
   isWeb,
   listenForKeys,
   supportsH264,
-  supportsStreaming,
   toggleFullscreen,
   watchFrames,
   type KeyInfo,
@@ -148,6 +149,8 @@ function MediaHeader({
     </View>
   );
 }
+
+const OVERLAY = { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } as const;
 
 /** The dark stage around the picture, the same in every theme, like a monitor. */
 const STAGE = "#0d0d10";
@@ -385,7 +388,8 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
   const streamClose = useRpc(streamCloseRpc);
 
   const inline = variant === "inline";
-  const streaming = isWeb && supportsStreaming();
+  const [unsupported, setUnsupported] = useState(false);
+  const streaming = canPlay && !unsupported;
   const duration = info.duration ?? 0;
   const fps = info.fps;
   const frameStep = fps ? 1 / fps : 1 / 30;
@@ -408,6 +412,14 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
   const timeRef = useRef(startAt);
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  // In the iOS and Android apps a chat card loads nothing until it is played: phones are often on
+  // mobile data, and a chat can hold many cards.
+  const [started, setStarted] = useState(isWeb || !inline);
+  /** Android's WebView draws nothing before the first play; until then a still stands in. */
+  const [pictured, setPictured] = useState(isWeb);
+  const [silenced, setSilenced] = useState(false);
+  /** Full screen in the apps; browsers have their own. */
+  const [expanded, setExpanded] = useState(false);
   const [buffered, setBuffered] = useState<[number, number][]>([]);
   const [session, setSession] = useState<StreamSession | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -454,18 +466,22 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
   /** A seek outside the buffer: the frame there is shown as a still until the video catches up. */
   const [pendingSeek, setPendingSeek] = useState<number | null>(startAt > 0 && streaming && info.hasVideo ? startAt : null);
   const [stage, setStage] = useState<{ width: number; height: number } | null>(null);
-  const scrubFrame = useFrame(info, scrub ?? pendingSeek ?? (!streaming ? time : null), inline ? 640 : 1280);
+  const isBuffered = (at: number) => buffered.some(([start, end]) => at >= start && at < end);
+  // Dragging over buffered media moves the video itself; anywhere else a still shows the frame.
+  const videoFollows = scrub !== null && streaming && pictured && isBuffered(scrub);
+  const stillAt = videoFollows ? null : (scrub ?? pendingSeek ?? (!streaming || !pictured ? time : null));
+  const still = useFrame(info, stillAt, inline ? 640 : 1280);
   const hoverFrame = useFrame(info, hover, 240);
 
   // The streaming engine; a new one for each file version or quality, resuming where playback was.
   useEffect(() => {
-    if (!video || !streaming) return;
+    if (!video || !streaming || !started) return;
     setError(null);
     setBuffered([]);
     const player = new StreamPlayer(
       video,
       {
-        open: (start) => streamOpen({ path: info.path, start, quality: activeQuality, h264: supportsH264() }),
+        open: (start) => streamOpen({ path: info.path, start, quality: activeQuality, h264: supportsH264(video) }),
         read: async (sessionId) => decodeStreamPiece(await streamRead({ sessionId })),
         close: (sessionId) => void streamClose({ sessionId }).catch(() => undefined),
       },
@@ -480,14 +496,16 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
       resumeRef.current = false;
       activePlayer = identity;
       resume = () => void video.play().catch(() => undefined);
-      video.addEventListener("canplay", resume, { once: true });
+      // In the apps, right away: sound needs the tap that led here to be a moment ago at most.
+      if (isWeb) video.addEventListener("canplay", resume, { once: true });
+      else resume();
     }
     return () => {
       if (resume) video.removeEventListener("canplay", resume);
       player.destroy();
     };
     // The RPC functions are stable for the plugin session; only these inputs restart playback.
-  }, [video, streaming, info.path, info.modifiedAt, activeQuality]);
+  }, [video, streaming, started, info.path, info.modifiedAt, activeQuality]);
 
   useEffect(() => {
     if (!video) return;
@@ -495,7 +513,9 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
       timeRef.current = video.currentTime;
       setTime(video.currentTime);
     };
+    const onSound = () => setSilenced(video.silenced === true);
     const onPlay = () => {
+      onSound();
       // Playing something else means the hidden panel should not start by itself later.
       markResumeOnReturn(null);
       playingRef.current = true;
@@ -506,7 +526,11 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
       setPlaying(false);
     };
     const onWaiting = () => setWaiting(true);
-    const onPlaying = () => setWaiting(false);
+    const onReady = () => setWaiting(false);
+    const onPlaying = () => {
+      onReady();
+      setPictured(true);
+    };
     const onEnded = () => {
       if (loopRef.current.loop) {
         video.currentTime = loopRef.current.inPoint ?? 0;
@@ -531,9 +555,10 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
         update();
         setPendingSeek(null);
       }],
+      ["sound", onSound],
       ["timeupdate", update],
       ["ended", onEnded],
-      ["canplay", onPlaying],
+      ["canplay", onReady],
     ];
     for (const [name, handler] of events) video.addEventListener(name, handler);
     return () => {
@@ -581,6 +606,11 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
   };
   const togglePlay = () => {
     activePlayer = identity;
+    if (!started) {
+      resumeRef.current = true;
+      setStarted(true);
+      return;
+    }
     if (!video) return;
     if (video.paused) {
       if (duration && video.currentTime >= duration - 0.05) seek(inPoint ?? 0);
@@ -593,6 +623,17 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
     } else {
       video.pause();
     }
+  };
+  /** The picture moves to another window, where a new frame loads it at this moment, paused. */
+  const toggleExpanded = () => {
+    video?.pause();
+    playingRef.current = false;
+    setPlaying(false);
+    setPictured(false);
+    setSilenced(false);
+    setSession(null);
+    setStarted(true);
+    setExpanded((value) => !value);
   };
   const step = (frames: number) => {
     video?.pause();
@@ -719,7 +760,9 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
 
 
   const aspect = info.width && info.height ? info.width / info.height : 16 / 9;
-  const maxHeight = inline ? (compact ? 200 : 280) : compact ? 260 : 460;
+  const screen = useWindowDimensions();
+  // On a phone portrait video gets a good part of the screen; landscape is limited by the width.
+  const maxHeight = compact ? Math.max(inline ? 200 : 260, Math.round(screen.height * (inline ? 0.4 : 0.55))) : inline ? 280 : 460;
   const modeLabel =
     session?.mode === "copy" || session?.mode === "bridge"
       ? t("viewer.modeOriginal")
@@ -777,6 +820,85 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
     );
   };
 
+  const badgeSize = inline ? 52 : 64;
+  /** What the picture shows on top: an error, that it is loading, or that it is paused. */
+  const stateBadge = error ? (
+    <View style={{ maxWidth: "80%", padding: 12, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.72)", alignItems: "center", gap: 6 }}>
+      <Icon name="TriangleAlert" size={20} color={colors.statusDanger} />
+      <Text style={{ color: "#fff", fontSize: 12, textAlign: "center" }}>{error}</Text>
+    </View>
+  ) : started && (waiting || !session || pendingSeek !== null) ? (
+    <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" }}>
+      <ActivityIndicator color="#fff" />
+    </View>
+  ) : !playing && scrub === null ? (
+    <View style={{ width: badgeSize, height: badgeSize, borderRadius: 32, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" }}>
+      <Icon name="Play" size={inline ? 22 : 28} color="#fff" />
+    </View>
+  ) : null;
+
+  /** The video with everything that lies on it; it fills the view it is in. */
+  const picture = (
+    <>
+      {streaming ? <VideoSurface onElement={setVideo} onTap={togglePlay} onUnsupported={() => setUnsupported(true)} /> : null}
+      {still.data && stillAt !== null ? (
+        <View pointerEvents="none" style={OVERLAY}>
+          <Image source={{ uri: still.data }} resizeMode="contain" style={{ width: "100%", height: "100%" }} />
+        </View>
+      ) : null}
+      {guides ? <Guides aspect={aspect} compact={!fill} /> : null}
+      {!streaming ? null : isWeb ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={playing ? t("viewer.pause") : t("viewer.play")}
+          onPress={togglePlay}
+          style={[OVERLAY, { alignItems: "center", justifyContent: "center" }]}
+        >
+          {stateBadge}
+        </Pressable>
+      ) : (
+        // Taps go through to the frame, which needs them to start sound; it reports them to onTap.
+        <View pointerEvents="none" style={[OVERLAY, { alignItems: "center", justifyContent: "center" }]}>
+          {stateBadge}
+          {silenced ? (
+            <View style={{ position: "absolute", bottom: 10, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: "rgba(0,0,0,0.72)" }}>
+              <Icon name="VolumeX" size={15} color="#fff" />
+              <Text style={{ color: "#fff", fontSize: 12, fontWeight: "600" }}>{t("viewer.tapForSound")}</Text>
+            </View>
+          ) : null}
+        </View>
+      )}
+    </>
+  );
+
+  /** `bare`: in full screen, over the picture and away from the sidebars. */
+  const timeline = (small: boolean, bare = false) => (
+    <Timeline
+      theme={theme}
+      duration={duration}
+      fps={fps}
+      time={time}
+      inPoint={inPoint}
+      outPoint={outPoint}
+      buffered={buffered}
+      frames={info.hasVideo ? filmstrip.data ?? [] : undefined}
+      peaks={info.hasAudio ? waveform.data ?? [] : undefined}
+      markers={small ? undefined : (notes.data ?? []).filter((note) => note.fileModifiedAt === info.modifiedAt).map((note) => ({ time: note.inPoint ?? note.time, end: note.inPoint !== null ? note.outPoint : null }))}
+      compact={small}
+      bare={bare}
+      hoverUri={hoverFrame.data ?? null}
+      onSeek={(target) => {
+        activePlayer = identity;
+        seek(target);
+      }}
+      onScrub={(target) => {
+        setScrub(target);
+        if (target !== null && video && streaming && isBuffered(target)) video.currentTime = target;
+      }}
+      onHover={setHover}
+    />
+  );
+
   const reviewTarget = { info, time, inPoint, outPoint };
   return (
     <View
@@ -799,14 +921,15 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
             <>
               {compare ? <IconButton theme={theme} icon="ArrowLeftRight" label={t("viewer.compare", { name: compare.name })} onPress={flipToCompare} /> : null}
               <IconButton theme={theme} icon="Copy" label={t("viewer.copyPath")} onPress={copyPath} />
-              {isWeb ? <IconButton theme={theme} icon="Download" label={t("viewer.download")} onPress={download} /> : null}
-              {streaming ? <IconButton theme={theme} icon="Keyboard" label={t("shortcuts.title")} onPress={() => setShortcutsOpen(true)} /> : null}
+              {canDownload ? <IconButton theme={theme} icon="Download" label={t("viewer.download")} onPress={download} /> : null}
+              {isWeb && streaming ? <IconButton theme={theme} icon="Keyboard" label={t("shortcuts.title")} onPress={() => setShortcutsOpen(true)} /> : null}
             </>
           }
         />
       ) : null}
+      {compact && !inline ? <FileDownloads theme={theme} path={info.path} /> : null}
 
-      {info.hasVideo ? (
+      {info.hasVideo || (streaming && !isWeb) ? (
         <View
           style={fill ? { flex: 1, minHeight: 200, alignItems: "center", justifyContent: "center", backgroundColor: STAGE, borderRadius: 12, overflow: "hidden" } : undefined}
           onLayout={fill ? (event) => setStage({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }) : undefined}
@@ -815,73 +938,21 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
           ref={surfaceRef}
           style={[
             { backgroundColor: "#000", borderRadius: fill ? 0 : inline ? 8 : 10, overflow: "hidden", alignSelf: "center" },
-            fill && stage ? fitBox(stage, aspect) : { width: "100%", aspectRatio: aspect, maxHeight },
+            !info.hasVideo ? { width: "100%", height: 96 } : fill && stage ? fitBox(stage, aspect) : { width: "100%", aspectRatio: aspect, maxHeight },
           ]}
         >
-          {streaming ? <VideoSurface onElement={setVideo} /> : null}
-          {scrubFrame.data && (scrub !== null || pendingSeek !== null || !streaming) ? (
-            <Image source={{ uri: scrubFrame.data }} resizeMode="contain" style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }} />
-          ) : null}
-          {guides ? <Guides aspect={aspect} compact={!fill} /> : null}
-          {streaming ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={playing ? t("viewer.pause") : t("viewer.play")}
-              onPress={togglePlay}
-              style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}
-            >
-              {error ? (
-                <View style={{ maxWidth: "80%", padding: 12, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.72)", alignItems: "center", gap: 6 }}>
-                  <Icon name="TriangleAlert" size={20} color={colors.statusDanger} />
-                  <Text style={{ color: "#fff", fontSize: 12, textAlign: "center" }}>{error}</Text>
-                </View>
-              ) : waiting || !session || pendingSeek !== null ? (
-                <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" }}>
-                  <ActivityIndicator color="#fff" />
-                </View>
-              ) : !playing && scrub === null ? (
-                <View style={{ width: inline ? 52 : 64, height: inline ? 52 : 64, borderRadius: 32, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" }}>
-                  <Icon name="Play" size={inline ? 22 : 28} color="#fff" />
-                </View>
-              ) : null}
-            </Pressable>
-          ) : null}
+          {expanded ? null : picture}
         </View>
         </View>
       ) : streaming ? (
-        <VideoSurface onElement={setVideo} hidden />
+        <VideoSurface onElement={setVideo} hidden onTap={togglePlay} onUnsupported={() => setUnsupported(true)} />
       ) : null}
 
       {!streaming ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{t("viewer.nativeHint")}</Text> : null}
 
       <View onLayout={(event) => setStripWidth(event.nativeEvent.layout.width)}>
         {duration > 0 ? (
-          <Timeline
-            theme={theme}
-            duration={duration}
-            fps={fps}
-            time={time}
-            inPoint={inPoint}
-            outPoint={outPoint}
-            buffered={buffered}
-            frames={info.hasVideo ? filmstrip.data ?? [] : undefined}
-            peaks={info.hasAudio ? waveform.data ?? [] : undefined}
-            markers={inline ? undefined : (notes.data ?? []).filter((note) => note.fileModifiedAt === info.modifiedAt).map((note) => ({ time: note.inPoint ?? note.time, end: note.inPoint !== null ? note.outPoint : null }))}
-            compact={inline}
-            hoverUri={hoverFrame.data ?? null}
-            onSeek={(target) => {
-              activePlayer = identity;
-              seek(target);
-            }}
-            onScrub={(target) => {
-              setScrub(target);
-              if (target !== null && video && streaming) {
-                const inside = buffered.some(([start, end]) => target >= start && target <= end);
-                if (inside) video.currentTime = target;
-              }
-            }}
-            onHover={setHover}
-          />
+          timeline(inline)
         ) : null}
       </View>
 
@@ -914,7 +985,7 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
             } as object)}
             accessibilityLabel={t("viewer.goto")}
             style={[
-              { width: 132, height: 30, paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: colors.accent, color: colors.foreground, fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
+              { width: 132, height: 30, paddingVertical: 0, paddingHorizontal: 8, borderRadius: 7, borderWidth: 1, borderColor: colors.accent, color: colors.foreground, fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
               NO_OUTLINE,
             ]}
           />
@@ -969,7 +1040,9 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
                   />
                 ) : null}
                 {info.hasVideo ? <IconButton theme={theme} icon="Frame" size="sm" active={guides} label={t("viewer.guides")} onPress={toggleGuides} /> : null}
-                {info.hasVideo ? <IconButton theme={theme} icon="Maximize" size="sm" label={t("viewer.fullscreen")} onPress={() => toggleFullscreen(surfaceRef.current)} /> : null}
+                {info.hasVideo ? (
+                  <IconButton theme={theme} icon="Maximize" size="sm" label={t("viewer.fullscreen")} onPress={isWeb ? () => toggleFullscreen(surfaceRef.current) : toggleExpanded} />
+                ) : null}
               </>
             ) : null}
           </View>
@@ -977,11 +1050,14 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
         {inline ? (
           <>
             <IconButton theme={theme} icon="MessageSquarePlus" size="sm" active={showNote} label={t("viewer.note")} onPress={() => setShowNote((value) => !value)} />
-            {isWeb ? <IconButton theme={theme} icon="Download" size="sm" label={t("viewer.download")} onPress={download} /> : null}
+            {info.hasVideo && streaming && !isWeb ? <IconButton theme={theme} icon="Maximize" size="sm" label={t("viewer.fullscreen")} onPress={toggleExpanded} /> : null}
+            {canDownload ? <IconButton theme={theme} icon="Download" size="sm" label={t("viewer.download")} onPress={download} /> : null}
             {onOpenInPanel ? <IconButton theme={theme} icon="PanelRightOpen" size="sm" label={t("viewer.openInPanel")} onPress={() => onOpenInPanel(info.path)} /> : null}
           </>
         ) : null}
       </View>
+
+      {inline ? <FileDownloads theme={theme} path={info.path} /> : null}
 
       {showNote && !wide ? (
         <ReviewBox theme={theme} compact={inline} target={reviewTarget} workspaceId={workspaceId} workspaceRoot={workspaceRoot} agentId={agentId} />
@@ -1038,6 +1114,11 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
           <DetailsTable theme={theme} info={info} workspaceRoot={workspaceRoot} />
         </View>
       ) : null}
+      {expanded ? (
+        <Fullscreen aspect={aspect} closeLabel={t("viewer.exitFullscreen")} onClose={toggleExpanded} controls={playing ? null : timeline(true, true)}>
+          {picture}
+        </Fullscreen>
+      ) : null}
       <ShortcutsSheet theme={theme} open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </View>
   );
@@ -1071,7 +1152,8 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
   }, [info.path, info.modifiedAt, load]);
 
   const aspect = info.width && info.height ? info.width / info.height : 4 / 3;
-  const maxHeight = inline ? (compact ? 220 : 300) : compact ? 320 : 560;
+  const screen = useWindowDimensions();
+  const maxHeight = compact ? Math.max(inline ? 220 : 320, Math.round(screen.height * (inline ? 0.4 : 0.6))) : inline ? 300 : 560;
   const { colors } = theme;
   const download = () => {
     void downloadFile(info.path, info.size).catch((reason: unknown) => toast.error(reason instanceof Error ? reason.message : String(reason)));
@@ -1090,7 +1172,7 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
           onPress={() => void copyText(info.path).then(() => toast.show(t("viewer.copiedPath"), { variant: "success", durationMs: 1200 }))}
         />
       ) : null}
-      {isWeb ? <IconButton theme={theme} icon="Download" label={t("viewer.download")} onPress={download} size={inline ? "sm" : "md"} /> : null}
+      {canDownload ? <IconButton theme={theme} icon="Download" label={t("viewer.download")} onPress={download} size={inline ? "sm" : "md"} /> : null}
       {onOpenInPanel ? <IconButton theme={theme} icon="PanelRightOpen" size="sm" label={t("viewer.openInPanel")} onPress={() => onOpenInPanel(info.path)} /> : null}
     </>
   );
@@ -1098,6 +1180,7 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
   return (
     <View style={fill ? { flex: 1, gap: 12, minHeight: 0 } : { gap: inline ? 8 : 12 }}>
       {!inline ? <MediaHeader theme={theme} info={info} workspaceRoot={workspaceRoot} mode={null} actions={actions} /> : null}
+      {compact && !inline ? <FileDownloads theme={theme} path={info.path} /> : null}
       {failed ? (
         <Message theme={theme} tone="danger" icon="TriangleAlert" text={failed} />
       ) : !uri ? (
@@ -1132,6 +1215,7 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
           {actions}
         </View>
       ) : null}
+      {inline ? <FileDownloads theme={theme} path={info.path} /> : null}
       {!inline ? <ReviewBox theme={theme} target={{ info, time: 0, inPoint: null, outPoint: null }} workspaceId={workspaceId} workspaceRoot={workspaceRoot} agentId={agentId} /> : null}
     </View>
   );

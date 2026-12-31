@@ -52,7 +52,7 @@
 - 批注发给 agent 时附带文件、时间码、入出点区间，以及当前画面（作为图片）；agent 工作中也能发（并入当前任务、不打断）；批注列在播放器旁并标在时间线上，可一键复制成带时间码的清单。
 - **媒体**面板：最近媒体或按文件夹浏览，按钮或拖拽上传，大文件下载边收边写盘。传输以 4 MB 分块走 Paseo 连接，直连、反向代理和隧道都可用，不需要额外端口。
 - SSH 主机上的文件（`别名:/路径`，别名取自 `~/.ssh/config`）由该主机的 ffmpeg 处理，适合 agent 在 GPU 服务器上渲染的场景。
-- 需要 daemon 主机安装 ffmpeg。播放和上传需要桌面端或浏览器。
+- iOS 和 Android App 里也能播放、全屏和下载；上传需要桌面端或浏览器。需要 daemon 主机安装 ffmpeg。
 
 ### paseo-console
 
@@ -180,7 +180,7 @@ paseo plugin logs <id>         # 查看插件 daemon 子进程的输出
 rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" plugins/*/client/
 ```
 
-`useState<number | null>` 这类 TypeScript 泛型也会命中，可忽略；`client/web.ts` 以外的其他命中都是 bug。
+`useState<number | null>` 这类 TypeScript 泛型也会命中，可忽略；除 `client/web.ts` 和 `media-studio/client/video-page.ts`（在 frame 里运行的页面）以外，其他命中都是 bug。
 
 ### 目录结构
 

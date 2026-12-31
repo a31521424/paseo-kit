@@ -12,6 +12,12 @@ The player remembers where each file was left: playhead, in and out points, loop
 
 Keys, after you click the player or the list: Space or K play and pause, Left and Right step one frame (with Shift, one second), J jumps back five seconds, L plays at 2×, I and O set in and out, X clears them, F is full screen, T or a digit jumps to a timecode, G shows guides, B flips to the file shown before, Up and Down move to the previous or next file, and / filters the list by name. The keyboard button in the player lists them all.
 
+## On a phone
+
+The iOS and Android apps play the same streams, in the Media panel, in file tabs and in chat cards. Tap the picture to play and pause. The system starts sound only from a tap on the picture, so a video started with the button below it plays silently until you tap it. A chat card loads its video when you play it, and playback pauses when you leave the app. Full screen turns a landscape video to fill an upright phone, also with rotation locked.
+
+On Android the Download button saves to a folder you pick the first time, by default Movies, where the gallery finds it; change it in the plugin settings. On iOS it opens the share sheet, with Save Video and Save to Files.
+
 ## Notes to the agent
 
 Under the player, write a note and send it to an agent of the workspace with the send button or Cmd+Enter (Ctrl+Enter). The note carries the file, the timecode, the in and out range and the frame rate, and the current frame is attached as an image the agent can see. Notes can be sent while the agent is working: they join its current task instead of stopping it, so you can keep reviewing while it renders. The frame is also saved as a PNG in the workspace (`.media-studio/frames` by default).
@@ -36,8 +42,8 @@ The SSH key must work without a password prompt. All commands for a host share o
 
 - Only the Owner of a Paseo host can use the plugin, because it reads and writes any file the daemon user can, on that machine and on its SSH hosts.
 - Needs ffmpeg on the daemon host (and on any SSH host whose files you preview), with libx264 for converting. ffprobe is used when present. Set paths in the plugin settings if ffmpeg is not on PATH.
-- Playback needs the desktop app or a browser. On the iOS and Android apps you can scrub frames, read the timeline and send notes, but not play.
 - Uploads need the desktop app or a browser.
+- The iOS app has not been tested on a device yet.
 - Behind a Cloudflare Tunnel, cloudflared's default QUIC transport can cap uploads at about 3 MB/s per connection; running it with `TUNNEL_TRANSPORT_PROTOCOL=http2` (or `--protocol http2`) raised uploads to about 16 MB/s in testing.
 - The tool is given to Claude, Codex and OpenCode agents by default; change the providers or turn it off in settings. Turning it on or off applies when sessions reopen.
 - Thumbnails, filmstrips and waveforms are cached under `~/.cache/paseo-media-studio` on the host, up to 1 GB.

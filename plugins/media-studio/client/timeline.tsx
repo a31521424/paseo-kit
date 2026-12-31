@@ -1,7 +1,9 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { memo, useMemo, useRef, useState } from "react";
 import { Image, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
 import { formatDuration, formatTimecode } from "../shared/media";
+import { isWeb } from "./web";
 
 export interface FilmFrame {
   time: number;
@@ -21,6 +23,8 @@ export interface TimelineProps {
   /** Review notes to mark: a point, or a range when `end` is set. */
   markers?: readonly { time: number; end: number | null }[];
   compact?: boolean;
+  /** Not on a screen with sidebars, which take sideways swipes. */
+  bare?: boolean;
   /** The frame at the hovered time, when the parent has fetched it. */
   hoverUri?: string | null;
   onSeek(time: number): void;
@@ -30,6 +34,7 @@ export interface TimelineProps {
   onHover?(time: number | null): void;
 }
 
+const FILL = { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } as const;
 const TICK_STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
 /** The ruler: ticks every few seconds with labels, spaced at least 80 px apart. */
@@ -50,7 +55,7 @@ const Ruler = memo(function Ruler({ theme, width, duration, height }: { theme: P
         return (
           <View key={tick} style={{ position: "absolute", left, top: 0, bottom: 0, justifyContent: "flex-end" }}>
             {left < width - 30 ? (
-              <Text style={{ position: "absolute", top: 0, left: 4, color: theme.colors.foregroundMuted, fontSize: 9, fontVariant: ["tabular-nums"] }}>
+              <Text style={{ position: "absolute", top: 0, left: 4, width: 40, color: theme.colors.foregroundMuted, fontSize: 9, fontVariant: ["tabular-nums"] }}>
                 {formatDuration(tick)}
               </Text>
             ) : null}
@@ -144,6 +149,51 @@ export function Timeline(props: TimelineProps) {
   const shown = drag ?? time;
   const marker = hover ?? drag;
   const thumbWidth = (stripHeight * 16) / 9;
+
+  // Paseo keeps swipes that start on its horizontal scroller from opening the sidebars.
+  const shielded = !isWeb && !props.bare;
+  /** Takes every touch and pointer event, so locationX is always relative to the whole timeline. */
+  const touchLayer = (
+    <View
+      style={shielded ? { width, height: height + 2 } : FILL}
+      onStartShouldSetResponder={() => true}
+      onMoveShouldSetResponder={() => true}
+      onResponderTerminationRequest={() => false}
+      onResponderGrant={(event) => {
+        const at = fromEvent(event);
+        setDrag(at);
+        props.onScrub?.(at);
+      }}
+      onResponderMove={(event) => {
+        const at = fromEvent(event);
+        setDrag(at);
+        props.onScrub?.(at);
+      }}
+      onResponderRelease={(event) => {
+        const at = fromEvent(event);
+        setDrag(null);
+        props.onScrub?.(null);
+        props.onSeek(at);
+      }}
+      onResponderTerminate={() => {
+        setDrag(null);
+        props.onScrub?.(null);
+      }}
+      {...({
+        onPointerMove: (event: { nativeEvent: { offsetX?: number; locationX?: number } }) => {
+          const offset = event.nativeEvent.offsetX ?? event.nativeEvent.locationX;
+          if (offset === undefined) return;
+          const at = timeAt(offset);
+          setHover(at);
+          props.onHover?.(at);
+        },
+        onPointerLeave: () => {
+          setHover(null);
+          props.onHover?.(null);
+        },
+      } as object)}
+    />
+  );
 
   return (
     <View onLayout={onLayout} style={{ height: height + 2, position: "relative" }}>
@@ -252,46 +302,13 @@ export function Timeline(props: TimelineProps) {
           <View pointerEvents="none" style={{ position: "absolute", top: Math.max(0, lanesTop - 4), height: height - lanesTop + 6, left: x(shown) - 1, width: 2, borderRadius: 1, backgroundColor: colors.accent }} />
           <View pointerEvents="none" style={{ position: "absolute", top: Math.max(0, lanesTop - 7), left: x(shown) - 5, width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent, borderWidth: 2, borderColor: colors.surface0 }} />
 
-          {/* Takes every touch and pointer event, so locationX is always relative to the whole timeline. */}
-          <View
-            style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
-            onStartShouldSetResponder={() => true}
-            onMoveShouldSetResponder={() => true}
-            onResponderTerminationRequest={() => false}
-            onResponderGrant={(event) => {
-              const at = fromEvent(event);
-              setDrag(at);
-              props.onScrub?.(at);
-            }}
-            onResponderMove={(event) => {
-              const at = fromEvent(event);
-              setDrag(at);
-              props.onScrub?.(at);
-            }}
-            onResponderRelease={(event) => {
-              const at = fromEvent(event);
-              setDrag(null);
-              props.onScrub?.(null);
-              props.onSeek(at);
-            }}
-            onResponderTerminate={() => {
-              setDrag(null);
-              props.onScrub?.(null);
-            }}
-            {...({
-              onPointerMove: (event: { nativeEvent: { offsetX?: number; locationX?: number } }) => {
-                const offset = event.nativeEvent.offsetX ?? event.nativeEvent.locationX;
-                if (offset === undefined) return;
-                const at = timeAt(offset);
-                setHover(at);
-                props.onHover?.(at);
-              },
-              onPointerLeave: () => {
-                setHover(null);
-                props.onHover?.(null);
-              },
-            } as object)}
-          />
+          {shielded ? (
+            <ScrollView horizontal scrollEnabled={false} style={FILL} contentContainerStyle={{ width }}>
+              {touchLayer}
+            </ScrollView>
+          ) : (
+            touchLayer
+          )}
         </>
       ) : null}
     </View>
