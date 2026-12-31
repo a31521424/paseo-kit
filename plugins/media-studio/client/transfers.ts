@@ -14,7 +14,8 @@ import {
   type PendingUpload,
 } from "../shared/rpc";
 import { addTransfer, getPluginClient, notifyUploaded, updateTransfer } from "./state";
-import { SaveCanceledError, openSaveSink, type WebFile } from "./web";
+import { canSaveToDevice, openDeviceSink } from "./device";
+import { SaveCanceledError, isWeb, openSaveSink, type WebFile } from "./web";
 
 /** Pieces in flight per upload; enough to fill a link with a 100 ms round trip. */
 const UPLOAD_PARALLEL = 4;
@@ -316,6 +317,9 @@ export async function discardPending(pending: PendingUpload): Promise<void> {
   await getPluginClient().rpc(uploadAbortRpc, { uploadId: pending.uploadId });
 }
 
+/** Whether this client can write a file to the device it runs on. */
+export const canDownload = isWeb || canSaveToDevice();
+
 /**
  * Downloads a daemon file to this device. Call it straight from a press handler with the size you
  * know, so a large file can open the browser's save dialog during the gesture. A piece that fails
@@ -325,7 +329,7 @@ export async function downloadFile(path: string, size: number, cwd?: string | nu
   const name = baseName(path.replace(/^[^/:]+:(?=\/)/, ""));
   let sink;
   try {
-    sink = await openSaveSink(name, size);
+    sink = isWeb ? await openSaveSink(name, size) : await openDeviceSink(name);
   } catch (error) {
     if (error instanceof SaveCanceledError) return;
     throw error;
@@ -345,6 +349,7 @@ export async function downloadFile(path: string, size: number, cwd?: string | nu
     name,
     target: path,
     total: size,
+    savedTo: sink.savedTo ?? null,
     cancel: () => {
       canceled = true;
       stop();

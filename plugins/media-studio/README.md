@@ -26,6 +26,8 @@ Requires Paseo 0.23.0 or later (daemon and app) with plugins enabled, and ffmpeg
 | Piece | Where |
 | --- | --- |
 | Playback | `server/stream.ts` runs one ffmpeg per session writing fragmented MP4 from a start time; `client/web.ts` (`StreamPlayer`) appends it to a MediaSource and opens a new session when you seek outside the buffer. H.264 is copied from the keyframe at or before the seek point, or, when that keyframe is far back, a near-lossless "bridge" is encoded from the seek point to the next keyframe (keyframe index from `-skip_frame nokey`) and the copy continues there; everything else is converted. Each session reports its first sample's time, which becomes the SourceBuffer `timestampOffset`. |
+| Playback on iOS and Android | React Native has no media element, so `client/video-surface.tsx` puts a page (`client/video-page.ts`) in Paseo's `HtmlFrame`. The page only carries out commands on its `<video>` and MediaSource; `client/remote-video.ts` gives them the browser's interface, and the same `StreamPlayer` drives both. `client/fullscreen.tsx` is its full screen. |
+| Downloads on iOS and Android | `client/device.ts`: the plugin API cannot save a file, so this uses the app's own Expo modules (`FileSystem`, `ExpoSharing`) from `globalThis.expo.modules`. Without them the Download button is hidden. |
 | Frames, filmstrip, waveform | `server/stills.ts`, cached on disk by `server/cache.ts`. |
 | Hosts | `server/hosts.ts`: the daemon host, or `alias:/path` over multiplexed SSH, where the remote ffmpeg does the work. |
 | Transfers | `server/transfer.ts` and `client/transfers.ts`: 1 MB upload and 4 MB download pieces over plugin RPC, out of order, into a hidden part file renamed when complete. Uploads resume: the upload ID is derived from folder, name, size and modification time, received ranges are saved under `~/.cache/paseo-media-studio/uploads`, and `upload.begin` returns them. The client retries with backoff, pauses, and hands unfinished uploads to the next copy of itself when Paseo reloads the plugin. |
@@ -44,7 +46,7 @@ with long reads, behind `StreamSource`.
 
 ```bash
 npm run typecheck
-npm test    # local and pretend-SSH transfers, frames, and playback when ffmpeg is installed
+npm test    # local and pretend-SSH transfers, frames, the phone page, and playback when ffmpeg is installed
 paseo plugin reload media-studio
 paseo plugin logs media-studio
 ```

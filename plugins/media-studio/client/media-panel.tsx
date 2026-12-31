@@ -11,8 +11,9 @@ import { settingsDefinition } from "../shared/settings";
 import { messages } from "./i18n";
 import { MediaViewer } from "./player";
 import { useEntryPoster } from "./queries";
-import { clearFinishedTransfers, dismissTransfer, onUploaded, useOpenRequest, useTransfers, type Transfer } from "./state";
+import { clearFinishedTransfers, onUploaded, useOpenRequest, useTransfers } from "./state";
 import type { WebFile } from "./web";
+import { TransferRow } from "./transfer-row";
 import { discardPending, matchesPending, resumePending, uploadFiles } from "./transfers";
 import { Button, Chip, IconButton, Kbd, Message, NO_OUTLINE, ProgressBar, Segmented, kindIcon, timeAgo } from "./ui";
 import { attachDropTarget, focusIsFree, isShown, isWeb, listenForKeys, pickFiles } from "./web";
@@ -196,7 +197,7 @@ function SourcePicker({
             autoCapitalize="none"
             autoCorrect={false}
             onSubmitEditing={() => draft.trim() && onChoose(draft.trim())}
-            style={{ flex: 1, height: 34, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, color: colors.foreground, fontSize: 13 }}
+            style={{ flex: 1, height: 34, paddingVertical: 0, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 10, color: colors.foreground, fontSize: 13 }}
           />
           <Button theme={theme} primary label={t("panel.go")} disabled={!draft.trim()} onPress={() => onChoose(draft.trim())} />
         </View>
@@ -210,75 +211,6 @@ function shortLocation(location: string): string {
   const rest = host ? location.slice(host.length + 1) : location;
   const name = rest.replace(/\/+$/, "").split("/").pop() || rest;
   return host ? `${host} · ${name}` : name;
-}
-
-/** Re-renders every second while `active`, for countdowns. */
-function useTicker(active: boolean): void {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setTick((value) => value + 1), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-}
-
-function TransferRow({ theme, transfer, onShow }: { theme: PluginTheme; transfer: Transfer; onShow(path: string): void }) {
-  const { t } = useTranslation(messages);
-  const { colors } = theme;
-  useTicker(transfer.status === "retrying");
-  const progress = transfer.total > 0 ? transfer.done / transfer.total : transfer.status === "done" ? 1 : 0;
-  const amounts = `${formatBytes(transfer.done)} / ${formatBytes(transfer.total)}`;
-  const resumed = transfer.resumedFrom > 0 ? ` · ${t("transfers.resumedFrom", { size: formatBytes(transfer.resumedFrom) })}` : "";
-  const seconds = transfer.retryAt ? Math.max(0, Math.ceil((transfer.retryAt - Date.now()) / 1000)) : 0;
-  const status =
-    transfer.status === "running"
-      ? amounts + resumed
-      : transfer.status === "retrying"
-        ? `${seconds > 0 ? t("transfers.retrying", { seconds }) : t("transfers.reconnecting")} · ${amounts}`
-        : transfer.status === "paused"
-          ? t("transfers.paused", { amounts })
-          : transfer.status === "done"
-            ? t("transfers.done") + resumed
-            : transfer.status === "canceled"
-              ? t("transfers.canceled")
-              : transfer.kind === "upload" && transfer.resume
-                ? t("transfers.failedKept", { error: transfer.error ?? t("transfers.failed") })
-                : (transfer.error ?? t("transfers.failed"));
-  const active = transfer.status === "running" || transfer.status === "retrying" || transfer.status === "paused";
-  return (
-    <View style={{ gap: 4, paddingVertical: 4 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Icon name={transfer.kind === "upload" ? "Upload" : "Download"} size={13} color={colors.foregroundMuted} />
-        <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 12, flex: 1 }}>
-          {transfer.name}
-        </Text>
-        {transfer.status === "done" && transfer.resultPath ? (
-          <Button theme={theme} compact icon="Eye" accessibilityLabel={t("transfers.show")} onPress={() => onShow(transfer.resultPath!)} />
-        ) : null}
-        {transfer.pause ? <Button theme={theme} compact icon="Pause" accessibilityLabel={t("transfers.pause")} onPress={transfer.pause} /> : null}
-        {transfer.resume ? <Button theme={theme} compact icon="Play" accessibilityLabel={t("transfers.resume")} onPress={transfer.resume} /> : null}
-        {(active || transfer.resume) && transfer.cancel ? (
-          <Button theme={theme} compact icon="X" accessibilityLabel={t("transfers.cancel")} onPress={transfer.cancel} />
-        ) : (
-          <Button theme={theme} compact icon="X" accessibilityLabel={t("transfers.dismiss")} onPress={() => dismissTransfer(transfer.id)} />
-        )}
-      </View>
-      <ProgressBar
-        theme={theme}
-        value={progress}
-        tone={transfer.status === "failed" ? "danger" : transfer.status === "done" ? "success" : "accent"}
-      />
-      <Text
-        numberOfLines={2}
-        style={{
-          color: transfer.status === "failed" ? colors.statusDanger : transfer.status === "retrying" ? colors.statusWarning : colors.foregroundMuted,
-          fontSize: 10,
-        }}
-      >
-        {status}
-      </Text>
-    </View>
-  );
 }
 
 /** Uploads the daemon still holds part of, so they can continue after a reload or restart. */
@@ -565,7 +497,7 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
             placeholderTextColor={colors.foregroundMuted}
             autoCapitalize="none"
             autoCorrect={false}
-            style={[{ flex: 1, height: 30, color: colors.foreground, fontSize: 13 }, NO_OUTLINE]}
+            style={[{ flex: 1, height: 30, paddingVertical: 0, color: colors.foreground, fontSize: 13 }, NO_OUTLINE]}
           />
           {search ? (
             <Pressable accessibilityRole="button" accessibilityLabel={t("panel.clearSearch")} onPress={() => setSearch("")}>

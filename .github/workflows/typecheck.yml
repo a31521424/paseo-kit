@@ -28,5 +28,5 @@ jobs:
         run: npm test
       - name: Mobile audit (client/)
         run: |
-          hits=$(grep -rnE "document\.|window\.|localStorage|navigator\.|className=|onClick=" client/ --include='*.ts' --include='*.tsx' | grep -v '^client/web\.ts:' || true)
+          hits=$(grep -rnE "document\.|window\.|localStorage|navigator\.|className=|onClick=" client/ --include='*.ts' --include='*.tsx' | grep -vE '^client/(web|video-page)\.ts:' || true)
           if [ -n "$hits" ]; then echo "$hits"; exit 1; fi

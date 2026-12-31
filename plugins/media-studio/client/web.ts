@@ -7,42 +7,63 @@ import { snapToFrame } from "../shared/media";
 
 export const isWeb = Platform.OS === "web";
 
-interface Listenable {
+export interface Listenable {
   addEventListener(type: string, listener: (event: any) => void, options?: { once?: boolean; passive?: boolean }): void;
   removeEventListener(type: string, listener: (event: any) => void): void;
 }
 
-interface TimeRangesLike {
+export interface TimeRangesLike {
   readonly length: number;
   start(index: number): number;
   end(index: number): number;
 }
 
+/**
+ * What the player uses of a media element: a `<video>` in this page, or on iOS and Android one
+ * inside a frame (`RemoteVideo` in remote-video.ts).
+ */
 export interface VideoLike extends Listenable {
   currentTime: number;
-  readonly duration: number;
   readonly paused: boolean;
-  readonly ended: boolean;
-  readonly seeking: boolean;
-  readonly readyState: number;
-  readonly videoWidth: number;
-  readonly videoHeight: number;
-  readonly buffered: TimeRangesLike;
   readonly isConnected: boolean;
   playbackRate: number;
   muted: boolean;
-  volume: number;
-  src: string;
-  disableRemotePlayback?: boolean;
+  /** Playing without sound until the picture is tapped; only in the iOS and Android apps. */
+  readonly silenced?: boolean;
   play(): Promise<void>;
   pause(): void;
+}
+
+interface VideoElement extends VideoLike {
+  src: string;
+  disableRemotePlayback?: boolean;
   load(): void;
   removeAttribute(name: string): void;
   requestVideoFrameCallback?(callback: (now: number, metadata: { mediaTime: number }) => void): number;
   cancelVideoFrameCallback?(handle: number): void;
 }
 
-interface SourceBufferLike extends Listenable {
+/** A video outside this page, which brings its own media source and frame clock. */
+export interface DetachedVideo extends VideoLike {
+  /** Whether H.264 video and AAC audio can be appended there. */
+  readonly h264: boolean;
+  openOutput(): MediaOutput;
+  watchFrames(callback: (time: number) => void): () => void;
+}
+
+function isDetached(video: VideoLike): video is DetachedVideo {
+  return "openOutput" in video;
+}
+
+/** A media source and its connection to a video. */
+export interface MediaOutput {
+  readonly source: MediaSourceLike;
+  attach(): void;
+  detach(): void;
+}
+
+/** An `error` event may carry the `reason`; browsers do not say one. */
+export interface SourceBufferLike extends Listenable {
   readonly updating: boolean;
   readonly buffered: TimeRangesLike;
   mode: string;
@@ -53,7 +74,7 @@ interface SourceBufferLike extends Listenable {
   changeType?(type: string): void;
 }
 
-interface MediaSourceLike extends Listenable {
+export interface MediaSourceLike extends Listenable {
   readonly readyState: "closed" | "open" | "ended";
   duration: number;
   addSourceBuffer(type: string): SourceBufferLike;
@@ -112,20 +133,21 @@ export const isMac = isWeb && /mac/i.test(navigator?.platform ?? navigator?.user
 // React Native types Blob with string parts only; browsers also take binary ones.
 const WebBlob = Blob as unknown as new (parts: readonly Uint8Array[], options: { type: string }) => Blob;
 
-const H264_TYPE = 'video/mp4; codecs="avc1.640028, mp4a.40.2"';
+export const H264_TYPE = 'video/mp4; codecs="avc1.640028, mp4a.40.2"';
 
 function mediaSourceClass(): MediaSourceClass | null {
   if (!isWeb) return null;
   return window.ManagedMediaSource ?? window.MediaSource ?? null;
 }
 
-/** Playback in this client needs Media Source Extensions: browsers and the desktop app have them. */
+/** Playback in this page needs Media Source Extensions: browsers and the desktop app have them. */
 export function supportsStreaming(): boolean {
   return mediaSourceClass() !== null;
 }
 
 /** Whether H.264 video and AAC audio can be appended, so the daemon may skip converting. */
-export function supportsH264(): boolean {
+export function supportsH264(video: VideoLike): boolean {
+  if (isDetached(video)) return video.h264;
   const source = mediaSourceClass();
   try {
     return source ? source.isTypeSupported(H264_TYPE) : false;
@@ -135,7 +157,7 @@ export function supportsH264(): boolean {
 }
 
 /** A bare `<video>` element; the player drives it through the element `onElement` receives. */
-export function VideoSurface({ onElement, hidden }: { onElement: (element: VideoLike | null) => void; hidden?: boolean }): ReactElement | null {
+export function WebVideoSurface({ onElement, hidden }: { onElement: (element: VideoLike | null) => void; hidden?: boolean }): ReactElement | null {
   if (!isWeb) return null;
   return createElement("video", {
     ref: onElement,
@@ -146,6 +168,31 @@ export function VideoSurface({ onElement, hidden }: { onElement: (element: Video
       ? { width: 1, height: 1, opacity: 0, position: "absolute", pointerEvents: "none" }
       : { width: "100%", height: "100%", objectFit: "contain", backgroundColor: "#000", display: "block" },
   });
+}
+
+/** Connects a new media source of this page to its `<video>` element. */
+function elementOutput(video: VideoElement): MediaOutput {
+  const MediaSourceType = mediaSourceClass();
+  if (!MediaSourceType) throw new Error("This client cannot stream media");
+  const source = new MediaSourceType();
+  const objectUrl = URL.createObjectURL(source as unknown as Blob);
+  return {
+    source,
+    attach() {
+      if (window.ManagedMediaSource) video.disableRemotePlayback = true;
+      video.src = objectUrl;
+    },
+    detach() {
+      try {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      } catch {
+        // The element may already be gone.
+      }
+      URL.revokeObjectURL(objectUrl);
+    },
+  };
 }
 
 export interface StreamSession {
@@ -191,8 +238,8 @@ const TAIL_SECONDS = 0.5;
  * becomes the SourceBuffer timestampOffset, so data from different sessions lines up.
  */
 export class StreamPlayer {
+  private readonly output: MediaOutput;
   private readonly mediaSource: MediaSourceLike;
-  private readonly objectUrl: string;
   private buffer: SourceBufferLike | null = null;
   private mimeType: string | null = null;
   private session: StreamSession | null = null;
@@ -219,11 +266,8 @@ export class StreamPlayer {
     initialTime = 0,
   ) {
     this.initialTime = initialTime > 0 ? initialTime : null;
-    const MediaSourceType = mediaSourceClass();
-    if (!MediaSourceType) throw new Error("This client cannot stream media");
-    this.mediaSource = new MediaSourceType();
-    if (window.ManagedMediaSource) video.disableRemotePlayback = true;
-    this.objectUrl = URL.createObjectURL(this.mediaSource as unknown as Blob);
+    this.output = isDetached(video) ? video.openOutput() : elementOutput(video as VideoElement);
+    this.mediaSource = this.output.source;
     this.mediaSource.addEventListener(
       "sourceopen",
       () => {
@@ -238,7 +282,7 @@ export class StreamPlayer {
       },
       { once: true },
     );
-    video.src = this.objectUrl;
+    this.output.attach();
     video.addEventListener("loadedmetadata", this.onMetadata);
     video.addEventListener("seeking", this.onSeeking);
     video.addEventListener("timeupdate", this.wake);
@@ -255,14 +299,7 @@ export class StreamPlayer {
     if (this.session) this.source.close(this.session.sessionId);
     this.session = null;
     this.wake();
-    try {
-      this.video.pause();
-      this.video.removeAttribute("src");
-      this.video.load();
-    } catch {
-      // The element may already be gone.
-    }
-    URL.revokeObjectURL(this.objectUrl);
+    this.output.detach();
   }
 
   bufferedRanges(): [number, number][] {
@@ -372,10 +409,10 @@ export class StreamPlayer {
         buffer.removeEventListener("error", failed);
         resolve();
       };
-      const failed = () => {
+      const failed = (event: { reason?: Error }) => {
         buffer.removeEventListener("updateend", done);
         buffer.removeEventListener("error", failed);
-        reject(new Error("The browser could not decode this media"));
+        reject(event.reason ?? new Error("The browser could not decode this media"));
       };
       buffer.addEventListener("updateend", done);
       buffer.addEventListener("error", failed);
@@ -523,19 +560,20 @@ export function toggleFullscreen(element: unknown): void {
 
 /** Calls `callback` with the media time of every presented frame while the element plays. */
 export function watchFrames(video: VideoLike, callback: (time: number) => void): () => void {
-  if (!isWeb) return () => {};
+  if (isDetached(video)) return video.watchFrames(callback);
+  const element = video as VideoElement;
   let active = true;
   let handle = 0;
-  if (video.requestVideoFrameCallback) {
+  if (element.requestVideoFrameCallback) {
     const step = (_now: number, metadata: { mediaTime: number }) => {
       if (!active) return;
       callback(metadata.mediaTime);
-      handle = video.requestVideoFrameCallback!(step);
+      handle = element.requestVideoFrameCallback!(step);
     };
-    handle = video.requestVideoFrameCallback(step);
+    handle = element.requestVideoFrameCallback(step);
     return () => {
       active = false;
-      video.cancelVideoFrameCallback?.(handle);
+      element.cancelVideoFrameCallback?.(handle);
     };
   }
   const tick = () => {
@@ -627,6 +665,8 @@ const MEMORY_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 const MAX_MEMORY_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 
 export interface SaveSink {
+  /** The folder the file goes to, when this client knows it. */
+  savedTo?: string;
   write(bytes: Uint8Array): Promise<void>;
   close(): Promise<void>;
   abort(): Promise<void>;
@@ -646,7 +686,6 @@ export class SaveCanceledError extends Error {
  * browsers only show the save dialog during a user gesture.
  */
 export async function openSaveSink(name: string, size: number): Promise<SaveSink> {
-  if (!isWeb) throw new Error("Downloads work in the desktop app and browsers");
   if (size > MEMORY_DOWNLOAD_BYTES && window.showSaveFilePicker) {
     try {
       const handle = await window.showSaveFilePicker({ suggestedName: name });

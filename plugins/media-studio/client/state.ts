@@ -73,6 +73,8 @@ export interface Transfer {
   resumedFrom: number;
   /** The uploaded file once it is in place. */
   resultPath: string | null;
+  /** The folder on this device a download goes to, when the client knows it. */
+  savedTo: string | null;
   /** The daemon's ID for an upload, once known; matches its unfinished-upload entry. */
   uploadId: string | null;
   startedAt: number;
@@ -94,6 +96,7 @@ export function addTransfer(transfer: Pick<Transfer, "kind" | "name" | "target" 
       retryAt: null,
       resumedFrom: 0,
       resultPath: null,
+      savedTo: null,
       uploadId: null,
       cancel: null,
       pause: null,

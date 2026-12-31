@@ -78,8 +78,8 @@ Since [Paseo 0.18.2](https://paseo.sh/changelog#release-0.18.2), chat file links
   reverse proxies and tunnels work without an extra port.
 - Files on an SSH host (`alias:/path`, aliases from `~/.ssh/config`) are processed by that host's
   ffmpeg, for agents that render on a GPU server.
-- Needs ffmpeg on the daemon host. Playback and uploads need the desktop
-  app or a browser.
+- Plays, goes full screen and downloads in the iOS and Android apps too; uploads need the desktop
+  app or a browser. Needs ffmpeg on the daemon host.
 
 ### paseo-console
 
@@ -216,7 +216,7 @@ rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onCli
 ```
 
 TypeScript generics such as `useState<number | null>` also match. Anything else outside
-`client/web.ts` is a bug.
+`client/web.ts` is a bug, except `media-studio/client/video-page.ts`, a page that runs in a frame.
 
 ### Repository layout
 
